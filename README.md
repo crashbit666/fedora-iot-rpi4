@@ -36,7 +36,7 @@ El `Containerfile` verifica automàticament les sumes SHA-256:
 ## 2. Publicació automàtica a GitHub (GHCR)
 
 1. Crea un repositori **públic** a GitHub i fes `git push` a la branca `main`.
-2. GitHub Actions executarà [`.github/workflows/build.yml`](.github/workflows/build.yml) en un *runner* ARM64 natiu (`ubuntu-24.04-arm`) i publicarà la imatge a `ghcr.io/<EL-TEU-USUARI>/<EL-TEU-REPO>:latest`.
+2. GitHub Actions executarà [`.github/workflows/build.yml`](.github/workflows/build.yml) en un *runner* ARM64 natiu (`ubuntu-24.04-arm`) i publicarà la imatge a `ghcr.io/crashbit666/fedora-iot-rpi4:latest`.
 3. A partir d'aquí, es reconstruirà automàticament cada diumenge a les 02:00 UTC i cada vegada que facis canvis al repositori.
 4. *(Important la primera vegada)*: A GitHub, entra a **Packages → nom del paquet → Package settings** i assegura't que la visibilitat és **Public** perquè la Raspberry Pi pugui descarregar actualitzacions sense necessitat de tokens.
 
@@ -51,7 +51,7 @@ El `Containerfile` verifica automàticament les sumes SHA-256:
 2. Arrenca la Raspberry Pi 4 amb Ethernet i entra per SSH.
 3. Canvia a la teva imatge `bootc` i fixa el paràmetre del nucli per a l'adaptador JMicron:
    ```bash
-   sudo bootc switch ghcr.io/<EL-TEU-USUARI>/<EL-TEU-REPO>:latest
+   sudo bootc switch ghcr.io/crashbit666/fedora-iot-rpi4:latest
    sudo rpm-ostree kargs --append="usb-storage.quirks=152d:0583:u"
    sudo reboot
    ```
