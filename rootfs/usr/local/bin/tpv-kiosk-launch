@@ -34,5 +34,5 @@ exec cage -s -- chromium-browser \
     --disable-infobars \
     --disable-session-crashed-bubble \
     --check-for-update-interval=31536000 \
-    "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}" \
-    "$URL"
+    "$URL" \
+    "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
