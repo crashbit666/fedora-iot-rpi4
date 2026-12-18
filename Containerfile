@@ -79,7 +79,8 @@ RUN systemctl enable \
     tpv-printer-setup.service \
     tpv-kiosk.service \
     tpv-wayvnc.service \
-    bootc-fetch-apply-updates.timer
+    bootc-fetch-apply-updates.timer \
+    && systemctl mask rpm-ostree-countme.timer rpm-ostree-countme.service
 
 # Verificació d'integritat bootc / SELinux
 RUN bootc container lint
