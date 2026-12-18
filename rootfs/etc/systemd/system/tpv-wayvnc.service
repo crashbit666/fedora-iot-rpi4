@@ -7,11 +7,8 @@ BindsTo=tpv-kiosk.service
 Type=simple
 User=tpv
 Group=tpv
-Environment=XDG_RUNTIME_DIR=/run/user/%U
-Environment=WAYLAND_DISPLAY=wayland-0
 TimeoutStartSec=90
-ExecStartPre=/usr/bin/bash -c 'for i in $(seq 1 60); do [ -S /run/user/%U/wayland-0 ] && exit 0; sleep 1; done; exit 1'
-ExecStart=/usr/bin/wayvnc 127.0.0.1 5900
+ExecStart=/usr/local/bin/tpv-wayvnc-launch
 Restart=always
 RestartSec=5
 
