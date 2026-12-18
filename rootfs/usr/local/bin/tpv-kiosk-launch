@@ -14,6 +14,23 @@ RDP_P="${RDP_PASSWORD:-tpv}"
 # Configura el teclat català a GNOME/Mutter (gnome-kiosk)
 gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'es+cat')]" >/dev/null 2>&1 || true
 
+# Assegura un anell de claus sense contrasenya perquè grdctl no mostri cap finestra emergent
+KEYRING_DIR="/var/lib/tpv/.local/share/keyrings"
+if [ ! -f "${KEYRING_DIR}/Default_keyring.keyring" ]; then
+    mkdir -p "$KEYRING_DIR"
+    printf 'Default_keyring' > "${KEYRING_DIR}/default"
+    cat > "${KEYRING_DIR}/Default_keyring.keyring" <<'EOF'
+[keyring]
+display-name=Default keyring
+ctime=0
+mtime=0
+lock-on-idle=false
+lock-after=false
+EOF
+    chmod 700 "$KEYRING_DIR"
+    chmod 600 "${KEYRING_DIR}/default" "${KEYRING_DIR}/Default_keyring.keyring"
+fi
+
 # Configura RDP natiu (gnome-remote-desktop) dins la sessió Wayland
 mkdir -p "$RDP_DIR"
 if [ ! -f "$RDP_CERT" ] || [ ! -f "$RDP_KEY" ]; then
@@ -27,6 +44,7 @@ if command -v grdctl >/dev/null 2>&1 && [ -f "$RDP_CERT" ]; then
     grdctl rdp set-tls-cert "$RDP_CERT" >/dev/null 2>&1 || true
     grdctl rdp set-tls-key "$RDP_KEY" >/dev/null 2>&1 || true
     grdctl rdp set-credentials "$RDP_U" "$RDP_P" >/dev/null 2>&1 || true
+    grdctl rdp disable-view-only >/dev/null 2>&1 || true
     grdctl rdp enable >/dev/null 2>&1 || true
 fi
 
@@ -50,6 +68,7 @@ mkdir -p "$PROFILE_DIR"
 exec chromium-browser \
     --ozone-platform=wayland \
     --enable-features=UseOzonePlatform \
+    --password-store=basic \
     --kiosk \
     --kiosk-printing \
     --user-data-dir="$PROFILE_DIR" \
