@@ -19,6 +19,7 @@ sudo podman run --rm -it --privileged --pull=newer \
     -v "$CONFIG_FILE:/config.toml:ro" \
     quay.io/centos-bootc/bootc-image-builder:latest \
     --type qcow2 \
+    --rootfs ext4 \
     --target-arch arm64 \
     --config /config.toml \
     "$IMAGE"
