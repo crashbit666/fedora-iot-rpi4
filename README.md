@@ -55,22 +55,24 @@ El `Containerfile` verifica automàticament les sumes SHA-256:
    sudo rpm-ostree kargs --append="usb-storage.quirks=152d:0583:u"
    sudo reboot
    ```
-4. Després de reiniciar, activa **Tailscale** un sol cop:
+4. Després de reiniciar, activa **Tailscale** un sol cop (amb MagicDNS actiu per poder resoldre `inventari.tailecf82c.ts.net`):
    ```bash
-   sudo tailscale up --hostname=tpv-calantonia --accept-dns=false
+   sudo tailscale up --hostname=tpv-calantonia
    ```
 
 ---
 
 ## 4. Configuració editable sense refer la imatge
 
-- **URL d'Odoo, idioma i teclat:** `/etc/kiosk.env`
+- **URL d'Odoo, web d'inventari, idioma i teclat:** `/etc/kiosk.env`
   ```ini
   KIOSK_URL=https://erp.calantonia.cat/pos/ui/1
+  KIOSK_EXTRA_URLS=https://inventari.tailecf82c.ts.net
   KIOSK_LANG=ca
   XKB_DEFAULT_LAYOUT=es
   ```
-  Després de modificar-lo: `sudo systemctl restart tpv-kiosk.service`
+  Dins del mode quiosc, prem **`Ctrl+1`** per a Odoo TPV i **`Ctrl+2`** per a l'Inventari (o `Ctrl+Tab`).
+  Després de modificar `/etc/kiosk.env`: `sudo systemctl restart tpv-kiosk.service`
 
 - **Comprovar estat dels serveis i impressora:**
   ```bash

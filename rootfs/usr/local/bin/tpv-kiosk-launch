@@ -2,8 +2,14 @@
 set -euo pipefail
 
 URL="${KIOSK_URL:-https://erp.calantonia.cat/pos/ui/1}"
+EXTRA_URLS="${KIOSK_EXTRA_URLS:-}"
 LANG_CODE="${KIOSK_LANG:-ca}"
 PROFILE_DIR="/var/lib/tpv/chromium-profile"
+
+EXTRA_ARGS=()
+if [ -n "$EXTRA_URLS" ]; then
+    read -r -a EXTRA_ARGS <<< "$EXTRA_URLS"
+fi
 
 # Extreu el hostname de la URL per esperar que hi hagi DNS/xarxa abans d'obrir Chromium
 HOST="$(printf '%s' "$URL" | sed -E 's|^https?://([^/:]+).*|\1|')"
@@ -28,4 +34,5 @@ exec cage -s -- chromium-browser \
     --disable-infobars \
     --disable-session-crashed-bubble \
     --check-for-update-interval=31536000 \
-    "$URL"
+    "$URL" \
+    "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
