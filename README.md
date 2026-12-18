@@ -71,7 +71,7 @@ El `Containerfile` verifica automàticament les sumes SHA-256:
   KIOSK_LANG=ca
   XKB_DEFAULT_LAYOUT=es
   ```
-  Dins del mode quiosc, prem **`Ctrl+1`** per a Odoo TPV i **`Ctrl+2`** per a l'Inventari (o `Ctrl+Tab`).
+  Per defecte s'obre **Odoo TPV** en primer pla; prem **`Ctrl+1`** (o `Ctrl+Tab`) per anar a l'Inventari i **`Ctrl+2`** per tornar a Odoo TPV.
   Després de modificar `/etc/kiosk.env`: `sudo systemctl restart tpv-kiosk.service`
 
 - **Comprovar estat dels serveis i impressora:**
