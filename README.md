@@ -11,7 +11,7 @@ Imatge immutable i autoactualitzable basada en **Fedora `bootc` 45 ARM64** per a
 | Navegador / App | Chromium RPM + Odoo 19 PWA (`https://erp.calantonia.cat/pos/ui/1`) |
 | Impressió | CUPS natiu + `POS-80.ppd` + `rastertozj` ARM64 |
 | Administració remota | Tailscale |
-| Actualitzacions | `bootc-fetch-apply-updates.timer` (03:30) + `greenboot` |
+| Actualitzacions | `bootc-fetch-apply-updates.timer` (dimarts i divendres, 15:00–16:30) + `greenboot` |
 | Seguretat | SELinux Enforcing + usuari sense privilegis `tpv` |
 | Emmagatzematge USB-NVMe | Quirk JMicron JMS583 (`152d:0583:u`) integrat a l'initramfs |
 
@@ -84,6 +84,6 @@ El `Containerfile` verifica automàticament les sumes SHA-256:
 
 ## 5. Com funcionen les actualitzacions automàtiques
 
-- Cada matinada a les **03:30** (`bootc-fetch-apply-updates.timer`), la Pi comprova si hi ha una imatge nova a `ghcr.io`.
+- Els **dimarts i divendres entre les 15:00 i les 16:30** (hora de Madrid, `bootc-fetch-apply-updates.timer`), la Pi comprova si hi ha una imatge nova a `ghcr.io`.
 - Si n'hi ha, la descarrega en segon pla i reinicia.
 - `greenboot` comprova amb [`01-tpv-health.sh`](rootfs/etc/greenboot/check/required.d/01-tpv-health.sh) que `cups.service` i `tpv-kiosk.service` arrenquin correctament. Si algun falla, fa ***rollback* automàtic** a la versió anterior.
