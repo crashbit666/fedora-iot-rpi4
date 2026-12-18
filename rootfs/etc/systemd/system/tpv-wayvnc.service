@@ -1,7 +1,7 @@
 [Unit]
 Description=Escriptori remot Wayland (wayvnc) només a localhost
 After=tpv-kiosk.service
-BindsTo=tpv-kiosk.service
+Wants=tpv-kiosk.service
 
 [Service]
 Type=simple
