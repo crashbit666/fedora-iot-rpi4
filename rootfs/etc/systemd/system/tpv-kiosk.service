@@ -1,5 +1,5 @@
 [Unit]
-Description=TPV Quiosc Odoo 19 (GNOME Kiosk Wayland + Chromium)
+Description=TPV Quiosc Odoo 20 (GNOME Kiosk Wayland + Chromium)
 After=systemd-user-sessions.service network-online.target cups.service tpv-printer-setup.service
 Wants=network-online.target
 Conflicts=getty@tty1.service

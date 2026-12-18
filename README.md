@@ -1,6 +1,6 @@
 # TPV Ca l'Antònia · Fedora IoT / bootc (RPi 4 ARM64)
 
-Imatge immutable i autoactualitzable basada en **Fedora `bootc` 45 ARM64** per al TPV d'Odoo 19 Enterprise de la merceria.
+Imatge immutable i autoactualitzable basada en **Fedora `bootc` 45 ARM64** per al TPV d'Odoo 20 Enterprise de la merceria.
 
 ## Pila tecnològica
 | Component | Tecnologia |
@@ -8,7 +8,7 @@ Imatge immutable i autoactualitzable basada en **Fedora `bootc` 45 ARM64** per a
 | Sistema operatiu | Fedora `bootc` 45 ARM64 (immutable, *rollback* atòmic) |
 | Sistema gràfic | Wayland + Mesa VC4/V3D |
 | Compositor | GNOME Kiosk (`gnome-kiosk-script-session`, minimalista Wayland) |
-| Navegador / App | Chromium RPM + Odoo 19 PWA (`https://erp.calantonia.cat/pos/ui/1`) |
+| Navegador / App | Chromium RPM + Odoo 20 PWA (`https://erp.calantonia.cat/pos/ui/1`) |
 | Impressió | CUPS natiu + `POS-80.ppd` + `rastertozj` ARM64 |
 | Administració remota | Tailscale + OpenSSH endurit (port 662) + RDP natiu (`gnome-remote-desktop`) per túnel SSH |
 | Actualitzacions | `bootc-fetch-apply-updates.timer` (dimarts i divendres, 15:00–16:30) + `greenboot` |

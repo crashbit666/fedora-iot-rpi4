@@ -2,7 +2,7 @@ ARG FEDORA_VERSION=45
 FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION}
 
 LABEL org.opencontainers.image.title="TPV Ca l'Antònia - Fedora IoT bootc (RPi 4 ARM64)"
-LABEL org.opencontainers.image.description="Imatge immutable bootc per a TPV Odoo 19 PWA amb Wayland, Cage, Chromium, CUPS (Zijiang ZJ-80) i Tailscale."
+LABEL org.opencontainers.image.description="Imatge immutable bootc per a TPV Odoo 20 PWA amb Wayland, GNOME Kiosk, Chromium, CUPS (Zijiang ZJ-80) i Tailscale."
 
 # Repo oficial de Tailscale per a Fedora (amb fallback a versions anteriors o paquet natiu de Fedora)
 ARG FEDORA_VERSION
