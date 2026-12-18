@@ -22,6 +22,9 @@ RUN dnf -y upgrade \
     mesa-libEGL \
     mesa-libGLES \
     google-noto-sans-fonts \
+    glibc-langpack-ca \
+    glibc-langpack-es \
+    kbd \
     cups \
     cups-filters \
     ghostscript \
