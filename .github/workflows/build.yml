@@ -1,0 +1,55 @@
+name: Build & Push Fedora bootc RPi4 TPV
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    # Reconstrucció setmanal automàtica (diumenges a les 02:00 UTC)
+    - cron: "0 2 * * 0"
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout del repositori
+        uses: actions/checkout@v4
+
+      - name: Comprova que existeixen els fitxers del controlador ZJ-80
+        run: |
+          test -f driver/rastertozj
+          test -f driver/POS-80.ppd
+
+      - name: Login a GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Metadades i etiquetes de la imatge
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest
+            type=raw,value=45-${{ github.run_number }}
+
+      - name: Construeix i publica la imatge bootc ARM64
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

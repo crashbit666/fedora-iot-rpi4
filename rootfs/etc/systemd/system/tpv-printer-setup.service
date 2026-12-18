@@ -1,0 +1,11 @@
+[Unit]
+Description=Configuració automàtica de la impressora tèrmica POS-80
+After=cups.service
+Requires=cups.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tpv-printer-setup
+
+[Install]
+WantedBy=multi-user.target

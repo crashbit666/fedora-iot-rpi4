@@ -1,0 +1,6 @@
+*.img
+*.img.xz
+*.raw
+*.raw.xz
+*.sha256
+.DS_Store

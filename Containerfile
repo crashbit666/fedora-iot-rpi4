@@ -1,0 +1,60 @@
+ARG FEDORA_VERSION=45
+FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION}
+
+LABEL org.opencontainers.image.title="TPV Ca l'Antònia - Fedora IoT bootc (RPi 4 ARM64)"
+LABEL org.opencontainers.image.description="Imatge immutable bootc per a TPV Odoo 19 PWA amb Wayland, Cage, Chromium, CUPS (Zijiang ZJ-80) i Tailscale."
+
+# Repo oficial de Tailscale per a Fedora
+ARG FEDORA_VERSION
+RUN curl -fsSL "https://pkgs.tailscale.com/stable/fedora/${FEDORA_VERSION}/tailscale.repo" \
+    -o /etc/yum.repos.d/tailscale.repo
+
+# Paquets del sistema: Wayland + Cage + Chromium + Mesa VC4/V3D + CUPS + Tailscale + greenboot
+RUN dnf -y install \
+    cage \
+    chromium \
+    mesa-dri-drivers \
+    mesa-vulkan-drivers \
+    mesa-libEGL \
+    mesa-libGLES \
+    google-noto-sans-fonts \
+    cups \
+    cups-filters \
+    ghostscript \
+    usbutils \
+    tailscale \
+    greenboot \
+    greenboot-default-health-checks \
+    jq \
+    && dnf clean all \
+    && rm -rf /var/cache/dnf /var/log/dnf*
+
+# Controlador Zijiang ZJ-80 / Xprinter POS-80 (filtre ARM64 + PPD)
+COPY driver/rastertozj /usr/lib/cups/filter/rastertozj
+COPY driver/POS-80.ppd /usr/share/ppd/zijiang/POS-80.ppd
+RUN chmod 0755 /usr/lib/cups/filter/rastertozj \
+    && chmod 0644 /usr/share/ppd/zijiang/POS-80.ppd \
+    && echo "ba26908ac2b6d5a6083ef215efb5e473c24b731a0b36f92576642cf6d194f487  /usr/lib/cups/filter/rastertozj" | sha256sum -c - \
+    && echo "3b902318528f6cffc14163e968f708695604e2a6398f0ce6f78993a6ea559872  /usr/share/ppd/zijiang/POS-80.ppd" | sha256sum -c -
+
+# Configuració del sistema (usuari quiosc, directoris persistents, idioma, teclat, JMicron quirk)
+COPY rootfs/ /
+
+RUN chmod 0755 /usr/local/bin/tpv-kiosk-launch /usr/local/bin/tpv-printer-setup \
+    && chmod 0755 /etc/greenboot/check/required.d/01-tpv-health.sh \
+    && ln -sf /usr/share/zoneinfo/Europe/Madrid /etc/localtime
+
+# Reconstruir initramfs per incloure el quirk de l'adaptador USB-NVMe JMicron JMS583 (152d:0583)
+RUN kver="$(ls -1 /lib/modules | head -n1)" \
+    && dracut --force --kver "${kver}"
+
+# Habilitar serveis del TPV i actualitzacions automàtiques nocturnes
+RUN systemctl enable \
+    cups.service \
+    tailscaled.service \
+    tpv-printer-setup.service \
+    tpv-kiosk.service \
+    bootc-fetch-apply-updates.timer
+
+# Verificació d'integritat bootc / SELinux
+RUN bootc container lint

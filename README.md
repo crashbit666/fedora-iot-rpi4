@@ -1,0 +1,89 @@
+# TPV Ca l'Antònia · Fedora IoT / bootc (RPi 4 ARM64)
+
+Imatge immutable i autoactualitzable basada en **Fedora `bootc` 45 ARM64** per al TPV d'Odoo 19 Enterprise de la merceria.
+
+## Pila tecnològica
+| Component | Tecnologia |
+|---|---|
+| Sistema operatiu | Fedora `bootc` 45 ARM64 (immutable, *rollback* atòmic) |
+| Sistema gràfic | Wayland + Mesa VC4/V3D |
+| Compositor | Cage (`tpv-kiosk.service`) |
+| Navegador / App | Chromium RPM + Odoo 19 PWA (`https://erp.calantonia.cat/pos/ui/1`) |
+| Impressió | CUPS natiu + `POS-80.ppd` + `rastertozj` ARM64 |
+| Administració remota | Tailscale |
+| Actualitzacions | `bootc-fetch-apply-updates.timer` (03:30) + `greenboot` |
+| Seguretat | SELinux Enforcing + usuari sense privilegis `tpv` |
+| Emmagatzematge USB-NVMe | Quirk JMicron JMS583 (`152d:0583:u`) integrat a l'initramfs |
+
+---
+
+## 1. Preparació del repositori abans del `git push`
+
+Aquest repositori necessita els dos fitxers del controlador de la impressora dins la carpeta `driver/`:
+
+```bash
+mkdir -p driver
+cp ~/Documents/Codex/2026-12-16/new-chat/zj80-6nsum1ZI/rastertozj driver/
+cp ~/Documents/Codex/2026-12-16/new-chat/zj80-6nsum1ZI/POS-80.ppd driver/
+```
+
+El `Containerfile` verifica automàticament les sumes SHA-256:
+- `rastertozj`: `ba26908ac2b6d5a6083ef215efb5e473c24b731a0b36f92576642cf6d194f487`
+- `POS-80.ppd`: `3b902318528f6cffc14163e968f708695604e2a6398f0ce6f78993a6ea559872`
+
+---
+
+## 2. Publicació automàtica a GitHub (GHCR)
+
+1. Crea un repositori **públic** a GitHub i fes `git push` a la branca `main`.
+2. GitHub Actions executarà [`.github/workflows/build.yml`](.github/workflows/build.yml) en un *runner* ARM64 natiu (`ubuntu-24.04-arm`) i publicarà la imatge a `ghcr.io/<EL-TEU-USUARI>/<EL-TEU-REPO>:latest`.
+3. A partir d'aquí, es reconstruirà automàticament cada diumenge a les 02:00 UTC i cada vegada que facis canvis al repositori.
+4. *(Important la primera vegada)*: A GitHub, entra a **Packages → nom del paquet → Package settings** i assegura't que la visibilitat és **Public** perquè la Raspberry Pi pugui descarregar actualitzacions sense necessitat de tokens.
+
+---
+
+## 3. Primera instal·lació en un SSD de prova
+
+> [!IMPORTANT]
+> Mantén desconnectat l'SSD de producció actual. Fes totes les proves en un SSD secundari.
+
+1. Grava una imatge base de **Fedora IoT 45 ARM64** (`.raw.xz`) a l'SSD de prova.
+2. Arrenca la Raspberry Pi 4 amb Ethernet i entra per SSH.
+3. Canvia a la teva imatge `bootc` i fixa el paràmetre del nucli per a l'adaptador JMicron:
+   ```bash
+   sudo bootc switch ghcr.io/<EL-TEU-USUARI>/<EL-TEU-REPO>:latest
+   sudo rpm-ostree kargs --append="usb-storage.quirks=152d:0583:u"
+   sudo reboot
+   ```
+4. Després de reiniciar, activa **Tailscale** un sol cop:
+   ```bash
+   sudo tailscale up --hostname=tpv-calantonia --accept-dns=false
+   ```
+
+---
+
+## 4. Configuració editable sense refer la imatge
+
+- **URL d'Odoo, idioma i teclat:** `/etc/kiosk.env`
+  ```ini
+  KIOSK_URL=https://erp.calantonia.cat/pos/ui/1
+  KIOSK_LANG=ca
+  XKB_DEFAULT_LAYOUT=es
+  ```
+  Després de modificar-lo: `sudo systemctl restart tpv-kiosk.service`
+
+- **Comprovar estat dels serveis i impressora:**
+  ```bash
+  sudo bootc status
+  systemctl status tpv-kiosk.service cups.service tailscaled.service
+  lpstat -d -p
+  cat /sys/module/usb_storage/parameters/quirks
+  ```
+
+---
+
+## 5. Com funcionen les actualitzacions automàtiques
+
+- Cada matinada a les **03:30** (`bootc-fetch-apply-updates.timer`), la Pi comprova si hi ha una imatge nova a `ghcr.io`.
+- Si n'hi ha, la descarrega en segon pla i reinicia.
+- `greenboot` comprova amb [`01-tpv-health.sh`](rootfs/etc/greenboot/check/required.d/01-tpv-health.sh) que `cups.service` i `tpv-kiosk.service` arrenquin correctament. Si algun falla, fa ***rollback* automàtic** a la versió anterior.

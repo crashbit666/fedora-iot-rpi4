@@ -1,0 +1,35 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+PRINTER_NAME="POS-80"
+PPD_PATH="/usr/share/ppd/zijiang/POS-80.ppd"
+
+if [ ! -f "$PPD_PATH" ]; then
+    echo "No s'ha trobat el PPD a $PPD_PATH" >&2
+    exit 1
+fi
+
+# Si la cua ja existeix, només assegurem que sigui la predeterminada
+if lpstat -p "$PRINTER_NAME" >/dev/null 2>&1; then
+    lpadmin -d "$PRINTER_NAME"
+    exit 0
+fi
+
+# Cerca la primera impressora USB connectada
+USB_URI="$(lpinfo -v 2>/dev/null | awk '/^direct usb:\/\// {print $2; exit}')"
+
+if [ -z "$USB_URI" ]; then
+    echo "Cap impressora USB detectada encara; es reintentarà quan es connecti." >&2
+    exit 0
+fi
+
+lpadmin -p "$PRINTER_NAME" \
+    -E \
+    -v "$USB_URI" \
+    -P "$PPD_PATH" \
+    -o PageSize=X70MMY65MM \
+    -o CutMedia=EndOfJob \
+    -o OptionCash1=True
+
+lpadmin -d "$PRINTER_NAME"
+echo "Impressora $PRINTER_NAME configurada a $USB_URI"

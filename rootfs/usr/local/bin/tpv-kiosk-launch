@@ -1,0 +1,31 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+URL="${KIOSK_URL:-https://erp.calantonia.cat/pos/ui/1}"
+LANG_CODE="${KIOSK_LANG:-ca}"
+PROFILE_DIR="/var/lib/tpv/chromium-profile"
+
+# Extreu el hostname de la URL per esperar que hi hagi DNS/xarxa abans d'obrir Chromium
+HOST="$(printf '%s' "$URL" | sed -E 's|^https?://([^/:]+).*|\1|')"
+
+for _ in $(seq 1 30); do
+    if getent hosts "$HOST" >/dev/null 2>&1; then
+        break
+    fi
+    sleep 1
+done
+
+mkdir -p "$PROFILE_DIR"
+
+exec cage -s -- chromium-browser \
+    --ozone-platform=wayland \
+    --enable-features=UseOzonePlatform \
+    --kiosk \
+    --kiosk-printing \
+    --user-data-dir="$PROFILE_DIR" \
+    --lang="$LANG_CODE" \
+    --no-first-run \
+    --disable-infobars \
+    --disable-session-crashed-bubble \
+    --check-for-update-interval=31536000 \
+    "$URL"
