@@ -84,7 +84,19 @@ El `Containerfile` verifica automàticament les sumes SHA-256:
 
 ---
 
-## 5. Com funcionen les actualitzacions automàtiques
+## 5. Escriptori remot segur (`wayvnc` per túnel SSH)
+
+Per màxima seguretat, `wayvnc` només escolta a `127.0.0.1:5900` (cap port d'escriptori remot exposat ni a la LAN ni a Tailscale). Per veure i controlar el TPV en remot:
+
+1. Obre un túnel SSH pel port 662:
+   ```bash
+   ssh -N -L 5900:127.0.0.1:5900 -p 662 -i ~/.ssh/id_ed25519.3 <USUARI>@<IP-TAILSCALE>
+   ```
+2. Obre qualsevol client VNC (p. ex. GNOME Connections / Remmina) i connecta't a **`localhost:5900`**.
+
+---
+
+## 6. Com funcionen les actualitzacions automàtiques
 
 - Els **dimarts i divendres entre les 15:00 i les 16:30** (hora de Madrid, `bootc-fetch-apply-updates.timer`), la Pi comprova si hi ha una imatge nova a `ghcr.io`.
 - Si n'hi ha, la descarrega en segon pla i reinicia.
