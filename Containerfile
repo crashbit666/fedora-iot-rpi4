@@ -11,8 +11,9 @@ RUN curl -fsSL "https://pkgs.tailscale.com/stable/fedora/${FEDORA_VERSION}/tails
     || curl -fsSL "https://pkgs.tailscale.com/stable/fedora/43/tailscale.repo" -o /etc/yum.repos.d/tailscale.repo \
     || true
 
-# Paquets del sistema: Wayland + Cage + Chromium + Mesa VC4/V3D + CUPS + Tailscale + greenboot
-RUN dnf -y install \
+# Actualització completa i paquets del sistema: Wayland + Cage + Chromium + Mesa VC4/V3D + CUPS + Tailscale + greenboot
+RUN dnf -y upgrade \
+    && dnf -y install \
     cage \
     chromium \
     mesa-dri-drivers \
