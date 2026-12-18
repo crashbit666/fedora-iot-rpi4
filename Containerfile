@@ -4,10 +4,12 @@ FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION}
 LABEL org.opencontainers.image.title="TPV Ca l'Antònia - Fedora IoT bootc (RPi 4 ARM64)"
 LABEL org.opencontainers.image.description="Imatge immutable bootc per a TPV Odoo 19 PWA amb Wayland, Cage, Chromium, CUPS (Zijiang ZJ-80) i Tailscale."
 
-# Repo oficial de Tailscale per a Fedora
+# Repo oficial de Tailscale per a Fedora (amb fallback a versions anteriors o paquet natiu de Fedora)
 ARG FEDORA_VERSION
-RUN curl -fsSL "https://pkgs.tailscale.com/stable/fedora/${FEDORA_VERSION}/tailscale.repo" \
-    -o /etc/yum.repos.d/tailscale.repo
+RUN curl -fsSL "https://pkgs.tailscale.com/stable/fedora/${FEDORA_VERSION}/tailscale.repo" -o /etc/yum.repos.d/tailscale.repo \
+    || curl -fsSL "https://pkgs.tailscale.com/stable/fedora/44/tailscale.repo" -o /etc/yum.repos.d/tailscale.repo \
+    || curl -fsSL "https://pkgs.tailscale.com/stable/fedora/43/tailscale.repo" -o /etc/yum.repos.d/tailscale.repo \
+    || true
 
 # Paquets del sistema: Wayland + Cage + Chromium + Mesa VC4/V3D + CUPS + Tailscale + greenboot
 RUN dnf -y install \
