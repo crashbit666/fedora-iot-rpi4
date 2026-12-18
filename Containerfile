@@ -14,8 +14,13 @@ RUN curl -fsSL "https://pkgs.tailscale.com/stable/fedora/${FEDORA_VERSION}/tails
 # Actualització completa i paquets del sistema: Wayland + Cage + Chromium + Mesa VC4/V3D + CUPS + Tailscale + greenboot
 RUN dnf -y upgrade \
     && dnf -y install \
-    cage \
-    wayvnc \
+    gnome-kiosk \
+    gnome-kiosk-script-session \
+    gnome-remote-desktop \
+    gnome-keyring \
+    pipewire \
+    wireplumber \
+    openssl \
     chromium \
     mesa-dri-drivers \
     mesa-vulkan-drivers \
@@ -50,7 +55,7 @@ RUN chmod 0755 /usr/lib/cups/filter/rastertozj \
 # Configuració del sistema (usuari quiosc, directoris persistents, idioma, teclat, JMicron quirk)
 COPY rootfs/ /
 
-RUN chmod 0755 /usr/local/bin/tpv-kiosk-launch /usr/local/bin/tpv-printer-setup /usr/local/bin/tpv-wayvnc-launch \
+RUN chmod 0755 /usr/local/bin/tpv-kiosk-launch /usr/local/bin/tpv-printer-setup \
     && chmod 0755 /etc/greenboot/check/required.d/01-tpv-health.sh \
     && ln -sf /usr/share/zoneinfo/Europe/Madrid /etc/localtime
 
@@ -78,8 +83,8 @@ RUN systemctl enable \
     tailscaled.service \
     tpv-printer-setup.service \
     tpv-kiosk.service \
-    tpv-wayvnc.service \
     bootc-fetch-apply-updates.timer \
+    && systemctl --global enable gnome-remote-desktop.service \
     && systemctl mask rpm-ostree-countme.timer rpm-ostree-countme.service
 
 # Verificació d'integritat bootc / SELinux

@@ -5,6 +5,30 @@ URL="${KIOSK_URL:-https://erp.calantonia.cat/pos/ui/1}"
 EXTRA_URLS="${KIOSK_EXTRA_URLS:-}"
 LANG_CODE="${KIOSK_LANG:-ca}"
 PROFILE_DIR="/var/lib/tpv/chromium-profile"
+RDP_DIR="/var/lib/tpv/.local/share/gnome-remote-desktop"
+RDP_CERT="${RDP_DIR}/rdp-tls.crt"
+RDP_KEY="${RDP_DIR}/rdp-tls.key"
+RDP_U="${RDP_USER:-tpv}"
+RDP_P="${RDP_PASSWORD:-tpv}"
+
+# Configura el teclat català a GNOME/Mutter (gnome-kiosk)
+gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'es+cat')]" >/dev/null 2>&1 || true
+
+# Configura RDP natiu (gnome-remote-desktop) dins la sessió Wayland
+mkdir -p "$RDP_DIR"
+if [ ! -f "$RDP_CERT" ] || [ ! -f "$RDP_KEY" ]; then
+    openssl req -new -newkey rsa:2048 -days 3650 -nodes -x509 \
+        -subj "/CN=tpv-calantonia" \
+        -keyout "$RDP_KEY" -out "$RDP_CERT" >/dev/null 2>&1 || true
+    chmod 600 "$RDP_KEY" "$RDP_CERT" || true
+fi
+
+if command -v grdctl >/dev/null 2>&1 && [ -f "$RDP_CERT" ]; then
+    grdctl rdp set-tls-cert "$RDP_CERT" >/dev/null 2>&1 || true
+    grdctl rdp set-tls-key "$RDP_KEY" >/dev/null 2>&1 || true
+    grdctl rdp set-credentials "$RDP_U" "$RDP_P" >/dev/null 2>&1 || true
+    grdctl rdp enable >/dev/null 2>&1 || true
+fi
 
 EXTRA_ARGS=()
 if [ -n "$EXTRA_URLS" ]; then
@@ -23,7 +47,7 @@ done
 
 mkdir -p "$PROFILE_DIR"
 
-exec cage -s -- chromium-browser \
+exec chromium-browser \
     --ozone-platform=wayland \
     --enable-features=UseOzonePlatform \
     --kiosk \

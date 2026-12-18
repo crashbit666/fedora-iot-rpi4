@@ -7,10 +7,10 @@ Imatge immutable i autoactualitzable basada en **Fedora `bootc` 45 ARM64** per a
 |---|---|
 | Sistema operatiu | Fedora `bootc` 45 ARM64 (immutable, *rollback* atòmic) |
 | Sistema gràfic | Wayland + Mesa VC4/V3D |
-| Compositor | Cage (`tpv-kiosk.service`) |
+| Compositor | GNOME Kiosk (`gnome-kiosk-script-session`, minimalista Wayland) |
 | Navegador / App | Chromium RPM + Odoo 19 PWA (`https://erp.calantonia.cat/pos/ui/1`) |
 | Impressió | CUPS natiu + `POS-80.ppd` + `rastertozj` ARM64 |
-| Administració remota | Tailscale |
+| Administració remota | Tailscale + OpenSSH endurit (port 662) + RDP natiu (`gnome-remote-desktop`) per túnel SSH |
 | Actualitzacions | `bootc-fetch-apply-updates.timer` (dimarts i divendres, 15:00–16:30) + `greenboot` |
 | Seguretat | SELinux Enforcing + usuari sense privilegis `tpv` |
 | Emmagatzematge USB-NVMe | Quirk JMicron JMS583 (`152d:0583:u`) integrat a l'initramfs |
@@ -84,15 +84,15 @@ El `Containerfile` verifica automàticament les sumes SHA-256:
 
 ---
 
-## 5. Escriptori remot segur (`wayvnc` per túnel SSH)
+## 5. Escriptori remot segur (RDP natiu per túnel SSH)
 
-Per màxima seguretat, `wayvnc` només escolta a `127.0.0.1:5900` (cap port d'escriptori remot exposat ni a la LAN ni a Tailscale). Per veure i controlar el TPV en remot:
+Per màxima seguretat, el tallafoc bloqueja el port `3389` tant a la LAN com a Tailscale. L'única manera d'accedir a l'escriptori remot **RDP** és a través d'un túnel SSH pel port 662:
 
 1. Obre un túnel SSH pel port 662:
    ```bash
-   ssh -N -L 5900:127.0.0.1:5900 -p 662 -i ~/.ssh/id_ed25519.3 <USUARI>@<IP-TAILSCALE>
+   ssh -N -L 3389:127.0.0.1:3389 -p 662 -i ~/.ssh/id_ed25519.3 <USUARI>@<IP-TAILSCALE>
    ```
-2. Obre qualsevol client VNC (p. ex. GNOME Connections / Remmina) i connecta't a **`localhost:5900`**.
+2. Obre **Connexions de GNOME** i connecta't a **`rdp://localhost:3389`** (usuari `tpv`, contrasenya configurada a `RDP_PASSWORD` dins `/etc/kiosk.env`).
 
 ---
 
