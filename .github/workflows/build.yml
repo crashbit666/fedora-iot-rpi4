@@ -5,8 +5,8 @@ on:
     branches:
       - main
   schedule:
-    # Reconstrucció setmanal automàtica (diumenges a les 02:00 UTC)
-    - cron: "0 2 * * 0"
+    # Reconstrucció diària automàtica (03:00 UTC) per tenir pegats de seguretat al dia
+    - cron: "0 3 * * *"
   workflow_dispatch:
 
 env:
