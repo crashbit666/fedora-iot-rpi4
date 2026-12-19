@@ -16,6 +16,12 @@ RDP_P="${RDP_PASSWORD:-tpv}"
 gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'es+cat')]" >/dev/null 2>&1 || true
 gsettings set org.gnome.desktop.session idle-delay 0 >/dev/null 2>&1 || true
 
+# Drecera Ctrl+Alt+Q per apagar el TPV netament amb confirmació
+gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings "['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/tpv-poweroff/']" >/dev/null 2>&1 || true
+gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/tpv-poweroff/ name "Apagar TPV" >/dev/null 2>&1 || true
+gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/tpv-poweroff/ command "/usr/local/bin/tpv-poweroff-prompt" >/dev/null 2>&1 || true
+gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/tpv-poweroff/ binding "<Primary><Alt>q" >/dev/null 2>&1 || true
+
 # Assegura un anell de claus sense contrasenya perquè grdctl no mostri cap finestra emergent
 KEYRING_DIR="/var/lib/tpv/.local/share/keyrings"
 if [ ! -f "${KEYRING_DIR}/Default_keyring.keyring" ]; then

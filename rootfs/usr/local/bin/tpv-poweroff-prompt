@@ -1,0 +1,11 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+if zenity --question \
+    --title="Apagar el TPV" \
+    --text="Vols apagar la Raspberry Pi del TPV ara?" \
+    --ok-label="Sí, apaga" \
+    --cancel-label="Cancel·la" \
+    --default-cancel; then
+    systemctl poweroff
+fi

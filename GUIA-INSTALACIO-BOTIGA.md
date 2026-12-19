@@ -72,7 +72,8 @@ Un cop reiniciada, la Pi ja té **la nostra imatge del TPV** (amb SSH al port **
 - [ ] Obrir sessió a Odoo 20 (Caixa 1).
 - [ ] Escanejar un producte i esborrar-lo **sense cobrar**.
 - [ ] **Reimprimir** un tiquet existent: surt **1 sola còpia**, sense diàleg d'impressió, amb QR VeriFactu llegible, tall de paper i obertura del calaix.
-- [ ] Apagar la Pi, tornar a encendre-la i comprovar que arrenca sola fins a Odoo 20.
+- [ ] **Apagat net en tancar la botiga:** prémer **`Ctrl+Alt+Q`**, confirmar *"Sí, apaga"*, esperar que s'apagui el led verd i llavors ja es pot tallar el corrent.
+- [ ] **Prova de robustesa:** tornar a encendre la Pi i comprovar que arrenca sola fins a Odoo 20.
 
 ---
 
