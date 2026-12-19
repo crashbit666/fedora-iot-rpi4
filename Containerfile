@@ -11,17 +11,9 @@ RUN curl -fsSL "https://pkgs.tailscale.com/stable/fedora/${FEDORA_VERSION}/tails
     || curl -fsSL "https://pkgs.tailscale.com/stable/fedora/43/tailscale.repo" -o /etc/yum.repos.d/tailscale.repo \
     || true
 
-# Actualització completa i paquets del sistema: Wayland + Cage + Chromium + Mesa VC4/V3D + CUPS + Tailscale + greenboot
-RUN dnf -y upgrade \
-    && dnf -y install \
-    gnome-kiosk \
-    gnome-kiosk-script-session \
-    gnome-remote-desktop \
-    gnome-keyring \
-    pipewire \
-    wireplumber \
-    openssl \
-    chromium \
+# Capa 1 (molt estable): Gràfics Mesa, idiomes, impressió, seguretat i utilitats base
+# Nota: no fem 'dnf upgrade' per conservar el rechunking ostree de la imatge base diària de Fedora.
+RUN dnf -y install \
     mesa-dri-drivers \
     mesa-vulkan-drivers \
     mesa-libEGL \
@@ -34,13 +26,31 @@ RUN dnf -y upgrade \
     cups-filters \
     ghostscript \
     usbutils \
-    tailscale \
     firewalld \
     openssh-server \
     policycoreutils-python-utils \
     greenboot \
     greenboot-default-health-checks \
     jq \
+    openssl \
+    pipewire \
+    wireplumber \
+    && dnf clean all \
+    && rm -rf /var/cache/dnf /var/log/dnf*
+
+# Capa 2 (estable): Compositor quiosc i RDP natiu
+RUN dnf -y install \
+    gnome-kiosk \
+    gnome-kiosk-script-session \
+    gnome-remote-desktop \
+    gnome-keyring \
+    && dnf clean all \
+    && rm -rf /var/cache/dnf /var/log/dnf*
+
+# Capa 3 (actualitzacions freqüents): Navegador i Tailscale
+RUN dnf -y install \
+    chromium \
+    tailscale \
     && dnf clean all \
     && rm -rf /var/cache/dnf /var/log/dnf*
 
