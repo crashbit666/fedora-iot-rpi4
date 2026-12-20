@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5743", TAG+="systemd", ENV{SYSTEMD_WANTS}="tpv-printer-setup.service"

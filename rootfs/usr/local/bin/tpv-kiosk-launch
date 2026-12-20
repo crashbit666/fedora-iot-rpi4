@@ -49,11 +49,11 @@ if [ ! -f "$RDP_CERT" ] || [ ! -f "$RDP_KEY" ]; then
 fi
 
 if command -v grdctl >/dev/null 2>&1 && [ -f "$RDP_CERT" ]; then
-    grdctl rdp set-tls-cert "$RDP_CERT" >/dev/null 2>&1 || true
-    grdctl rdp set-tls-key "$RDP_KEY" >/dev/null 2>&1 || true
-    grdctl rdp set-credentials "$RDP_U" "$RDP_P" >/dev/null 2>&1 || true
-    grdctl rdp disable-view-only >/dev/null 2>&1 || true
-    grdctl rdp enable >/dev/null 2>&1 || true
+    timeout 5 grdctl rdp set-tls-cert "$RDP_CERT" >/dev/null 2>&1 || true
+    timeout 5 grdctl rdp set-tls-key "$RDP_KEY" >/dev/null 2>&1 || true
+    timeout 5 grdctl rdp set-credentials "$RDP_U" "$RDP_P" >/dev/null 2>&1 || true
+    timeout 5 grdctl rdp disable-view-only >/dev/null 2>&1 || true
+    timeout 5 grdctl rdp enable >/dev/null 2>&1 || true
 fi
 
 EXTRA_ARGS=()
@@ -77,6 +77,7 @@ for _ in $(seq 1 30); do
 done
 
 mkdir -p "$PROFILE_DIR"
+rm -f "${PROFILE_DIR}/SingletonLock" "${PROFILE_DIR}/SingletonSocket" "${PROFILE_DIR}/SingletonCookie"
 
 exec chromium-browser \
     --ozone-platform=wayland \
