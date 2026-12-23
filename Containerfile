@@ -86,7 +86,7 @@ RUN semanage port -a -t ssh_port_t -p tcp 662 \
     && firewall-offline-cmd --zone=tpv-tailscale --add-interface=tailscale0 \
     && firewall-offline-cmd --zone=tpv-tailscale --add-port=662/tcp
 
-# Habilitar serveis del TPV i actualitzacions automàtiques nocturnes
+# Habilitar serveis del TPV (actualitzacions manuals supervisades amb 'sudo bootc upgrade --apply')
 RUN systemctl enable \
     cups.service \
     firewalld.service \
@@ -94,8 +94,8 @@ RUN systemctl enable \
     tailscaled.service \
     tpv-printer-setup.service \
     tpv-kiosk.service \
-    bootc-fetch-apply-updates.timer \
     && systemctl --global enable gnome-remote-desktop.service \
+    && systemctl disable bootc-fetch-apply-updates.timer \
     && systemctl mask rpm-ostree-countme.timer rpm-ostree-countme.service
 
 # Verificació d'integritat bootc / SELinux

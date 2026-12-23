@@ -11,7 +11,7 @@ Imatge immutable i autoactualitzable basada en **Fedora `bootc` 45 ARM64** per a
 | Navegador / App | Chromium RPM + Odoo 20 PWA (`https://erp.calantonia.cat/pos/ui/1`) |
 | Impressió | CUPS natiu + `POS-80.ppd` + `rastertozj` ARM64 |
 | Administració remota | Tailscale + OpenSSH endurit (port 662) + RDP natiu (`gnome-remote-desktop`) per túnel SSH |
-| Actualitzacions | `bootc-fetch-apply-updates.timer` (dimarts i divendres, 15:00–16:30) + `greenboot` |
+| Actualitzacions | `bootc` manual supervisat (`sudo bootc upgrade --apply`) + `greenboot` |
 | Seguretat | SELinux Enforcing + usuari sense privilegis `tpv` |
 | Emmagatzematge USB-NVMe | Quirk JMicron JMS583 (`152d:0583:u`) integrat a l'initramfs |
 
@@ -96,8 +96,12 @@ Per màxima seguretat, el tallafoc bloqueja el port `3389` tant a la LAN com a T
 
 ---
 
-## 6. Com funcionen les actualitzacions automàtiques
+## 6. Actualitzacions manuals supervisades i *rollback*
 
-- Els **dimarts i divendres entre les 15:00 i les 16:30** (hora de Madrid, `bootc-fetch-apply-updates.timer`), la Pi comprova si hi ha una imatge nova a `ghcr.io`.
-- Si n'hi ha, la descarrega en segon pla i reinicia.
-- `greenboot` comprova amb [`01-tpv-health.sh`](rootfs/etc/greenboot/check/required.d/01-tpv-health.sh) que `cups.service` i `tpv-kiosk.service` arrenquin correctament. Si algun falla, fa ***rollback* automàtic** a la versió anterior.
+- GitHub Actions reconstrueix i publica la imatge automàticament cada dia amb els últims pegats de seguretat.
+- El *timer* automàtic a la Pi està **desactivat** perquè no entri cap canvi de nucli o Mesa sense supervisió.
+- Quan vulguis actualitzar (p. ex. cada 2–4 setmanes, fora d'horari comercial):
+  ```bash
+  sudo bootc upgrade --apply
+  ```
+- `greenboot` comprova amb [`01-tpv-health.sh`](rootfs/etc/greenboot/check/required.d/01-tpv-health.sh) que `cups.service` i `tpv-kiosk.service` arrenquin correctament. Si algun falla, fa ***rollback* automàtic** (i manualment pots tornar enrere en 20 segons amb `sudo bootc rollback && sudo reboot`).
