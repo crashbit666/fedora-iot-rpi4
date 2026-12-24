@@ -70,9 +70,10 @@ RUN chmod 0755 /usr/local/bin/tpv-kiosk-launch /usr/local/bin/tpv-printer-setup 
     && chmod 0755 /etc/greenboot/check/required.d/01-tpv-health.sh \
     && ln -sf /usr/share/zoneinfo/Europe/Madrid /etc/localtime
 
-# Reconstruir initramfs per incloure el quirk de l'adaptador USB-NVMe JMicron JMS583 (152d:0583)
+# Reconstruir initramfs dins /usr/lib/modules per incloure el quirk de l'adaptador USB-NVMe JMicron JMS583 (152d:0583)
 RUN kver="$(ls -1 /lib/modules | head -n1)" \
-    && dracut --force --kver "${kver}"
+    && dracut --force "/usr/lib/modules/${kver}/initramfs.img" "${kver}" \
+    && rm -f /boot/initramfs-*.img
 
 # SELinux i tallafoc estricte: només SSH 662 (LAN 192.168.18.0/24 + tailscale0) i Tailscale 41641/udp
 RUN semanage port -a -t ssh_port_t -p tcp 662 \
