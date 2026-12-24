@@ -32,7 +32,7 @@ def main() -> int:
         return 0
 
     if os.geteuid() != 0:
-        os.execvp("sudo", ["sudo", sys.executable, "-m", "tpv_tui.cli", *sys.argv[1:]])
+        os.execvp("sudo", ["sudo", "/usr/local/bin/tpv-ctl", *sys.argv[1:]])
 
     return run_tui()
 
