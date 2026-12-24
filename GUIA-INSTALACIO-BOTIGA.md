@@ -40,17 +40,17 @@
 
 ## 3. Configuració única després del reinici
 
-Un cop reiniciada, la Pi ja té **la nostra imatge del TPV** (amb SSH al port **662**):
+Un cop reiniciada, la Pi ja té **la nostra imatge del TPV** (amb el tallafoc tancat a la LAN, només accessible per Tailscale):
 
-1. Entra per SSH al port 662:
-   ```bash
-   ssh -p 662 -i ~/.ssh/id_ed25519.3 crashbit@<IP-LOCAL>
-   ```
-2. Connecta Tailscale (així podrà obrir `inventari.tailecf82c.ts.net`):
+1. A la mateixa pantalla de la Pi (amb el teclat físic), prem **`Ctrl+Alt+F2`** (`tty2`), entra amb el teu usuari (`crashbit`) i activa **Tailscale**:
    ```bash
    sudo tailscale up --hostname=tpv-calantonia
    ```
-   *(Obre l'enllaç que surti per pantalla per autoritzar-la. Si és una prova temporal, posa `--hostname=tpv-calantonia-prova`).*
+   *(Obre l'enllaç que surti per pantalla al mòbil/portàtil per autoritzar-la, i torna a la pantalla gràfica amb **`Ctrl+Alt+F1`**. Si és una prova temporal, posa `--hostname=tpv-calantonia-prova`).*
+2. A partir d'aquest moment ja hi pots entrar des del portàtil per SSH **exclusivament per Tailscale** (port **662**):
+   ```bash
+   ssh -p 662 -i ~/.ssh/id_ed25519.3 crashbit@tpv-calantonia
+   ```
 3. *(Opcional)* Si vols canviar l'usuari/contrasenya d'RDP o la URL d'Odoo:
    ```bash
    sudo nano /etc/kiosk.env

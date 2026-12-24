@@ -55,10 +55,11 @@ El `Containerfile` verifica automàticament les sumes SHA-256:
    sudo rpm-ostree kargs --append="usb-storage.quirks=152d:0583:u"
    sudo reboot
    ```
-4. Després de reiniciar, activa **Tailscale** un sol cop (amb MagicDNS actiu per poder resoldre `inventari.tailecf82c.ts.net`):
+4. Després de reiniciar, com que el tallafoc tanca SSH a la LAN, prem **`Ctrl+Alt+F2`** a la consola local de la Pi i activa **Tailscale** un sol cop (amb MagicDNS actiu per resoldre `inventari.tailecf82c.ts.net`):
    ```bash
    sudo tailscale up --hostname=tpv-calantonia
    ```
+   A partir d'aquí ja pots entrar per SSH al port `662` exclusivament via Tailscale (`ssh -p 662 -i ~/.ssh/id_ed25519.3 <USUARI>@tpv-calantonia`).
 
 ---
 

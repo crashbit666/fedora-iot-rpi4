@@ -75,13 +75,12 @@ RUN kver="$(ls -1 /lib/modules | head -n1)" \
     && dracut --force "/usr/lib/modules/${kver}/initramfs.img" "${kver}" \
     && rm -f /boot/initramfs-*.img
 
-# SELinux i tallafoc estricte: només SSH 662 (LAN 192.168.18.0/24 + tailscale0) i Tailscale 41641/udp
+# SELinux i tallafoc estricte: només SSH 662 per tailscale0 i Tailscale 41641/udp a la xarxa física
 RUN semanage port -a -t ssh_port_t -p tcp 662 \
     && firewall-offline-cmd --zone=public --remove-service=ssh || true \
     && firewall-offline-cmd --zone=public --remove-service=cockpit || true \
     && firewall-offline-cmd --zone=public --remove-service=dhcpv6-client || true \
     && firewall-offline-cmd --zone=public --add-port=41641/udp \
-    && firewall-offline-cmd --zone=public --add-rich-rule='rule family="ipv4" source address="192.168.18.0/24" port port="662" protocol="tcp" accept' \
     && firewall-offline-cmd --new-zone=tpv-tailscale \
     && firewall-offline-cmd --zone=tpv-tailscale --set-target=DROP \
     && firewall-offline-cmd --zone=tpv-tailscale --add-interface=tailscale0 \
