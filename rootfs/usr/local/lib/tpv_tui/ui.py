@@ -82,6 +82,25 @@ def _nice_badge(st: ControlState) -> tuple[str, int]:
     return f"Cfg: {st.nice_cfg} │ En directe: {st.nice_live} (REINICIA)", curses.color_pair(3)
 
 
+def _confirm_restart(stdscr: "curses._CursesWindow", reason: str) -> bool:
+    h, w = stdscr.getmaxyx()
+    box_w = min(68, w - 4)
+    box_h = 6
+    y0 = max(1, (h - box_h) // 2)
+    x0 = max(1, (w - box_w) // 2)
+    _draw_box(stdscr, y0, x0, box_h, box_w, "Reinici necessari", curses.color_pair(3))
+    _safe_add(stdscr, y0 + 1, x0 + 2, reason, curses.color_pair(5))
+    _safe_add(stdscr, y0 + 2, x0 + 2, "Vols reiniciar el quiosc (tpv-kiosk.service) ara?", curses.color_pair(3) | curses.A_BOLD)
+    _safe_add(stdscr, y0 + 4, x0 + 2, "[S / Enter] Sí, reinicia ara     [N / Esc] No, més tard", curses.color_pair(1))
+    stdscr.refresh()
+    while True:
+        ch = stdscr.getch()
+        if ch in (ord("s"), ord("S"), ord("y"), ord("Y"), 10, 13, curses.KEY_ENTER):
+            return True
+        if ch in (ord("n"), ord("N"), 27):
+            return False
+
+
 def run_tui() -> int:
     def _loop(stdscr: "curses._CursesWindow") -> int:
         curses.curs_set(0)
@@ -128,41 +147,46 @@ def run_tui() -> int:
             gov_txt, gov_attr = _gov_badge(st)
             nice_txt, nice_attr = _nice_badge(st)
 
-            rows: list[tuple[str, str, int, Callable[[], tuple[bool, str]]]] = [
+            rows: list[tuple[str, str, int, Callable[[], tuple[bool, str]], bool]] = [
                 (
                     "Mode gràfic Chromium",
                     gpu_txt,
                     gpu_attr,
                     lambda: set_gpu_mode(GPU_ORDER[(GPU_ORDER.index(st.gpu_mode_cfg) + 1) % len(GPU_ORDER)]),
+                    True,
                 ),
                 (
                     "Governador CPU (performance)",
                     gov_txt,
                     gov_attr,
                     lambda: set_cpu_governor(st.governor_cfg != "performance"),
+                    False,
                 ),
                 (
                     "Prioritat Quiosc (Nice=-5)",
                     nice_txt,
                     nice_attr,
                     lambda: set_kiosk_nice(st.nice_cfg >= 0),
+                    True,
                 ),
                 (
                     "Reiniciar Quiosc (tpv-kiosk)",
                     "[ EXECUTA ]",
                     curses.color_pair(1),
                     restart_kiosk,
+                    False,
                 ),
                 (
                     "Comprovar actualitzacions bootc",
                     "[ COMPROVA ]",
                     curses.color_pair(1),
                     check_bootc_updates,
+                    False,
                 ),
             ]
 
             _draw_box(stdscr, 5, 1, len(rows) + 4, box_w, "Ajustos i Proves", curses.color_pair(1))
-            for idx, (label, badge, b_attr, _) in enumerate(rows):
+            for idx, (label, badge, b_attr, _, _) in enumerate(rows):
                 y = 7 + idx
                 is_sel = idx == selected
                 prefix = " ▸ " if is_sel else "   "
@@ -195,6 +219,14 @@ def run_tui() -> int:
             elif ch == curses.KEY_F5:
                 toast_ok, toast_msg = True, "Estat refrescat."
             elif ch in (ord(" "), 10, 13, curses.KEY_ENTER):
-                toast_ok, toast_msg = rows[selected][3]()
+                ok, msg = rows[selected][3]()
+                needs_restart = rows[selected][4]
+                if ok and needs_restart:
+                    if _confirm_restart(stdscr, msg):
+                        toast_ok, toast_msg = restart_kiosk()
+                    else:
+                        toast_ok, toast_msg = True, "Desat! Pendent reiniciar el quiosc ([R] per aplicar)."
+                else:
+                    toast_ok, toast_msg = ok, msg
 
     return curses.wrapper(_loop)
