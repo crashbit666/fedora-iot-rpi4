@@ -66,7 +66,7 @@ RUN chmod 0755 /usr/lib/cups/filter/rastertozj \
 # Configuració del sistema (usuari quiosc, directoris persistents, idioma, teclat, JMicron quirk)
 COPY rootfs/ /
 
-RUN chmod 0755 /usr/local/bin/tpv-kiosk-launch /usr/local/bin/tpv-printer-setup /usr/local/bin/tpv-poweroff-prompt \
+RUN chmod 0755 /usr/local/bin/tpv-kiosk-launch /usr/local/bin/tpv-printer-setup /usr/local/bin/tpv-poweroff-prompt /usr/local/bin/tpv-ctl \
     && chmod 0755 /etc/greenboot/check/required.d/01-tpv-health.sh \
     && ln -sf /usr/share/zoneinfo/Europe/Madrid /etc/localtime
 
