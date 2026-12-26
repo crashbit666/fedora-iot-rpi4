@@ -22,6 +22,7 @@ RUN dnf -y install \
     glibc-langpack-ca \
     glibc-langpack-es \
     kbd \
+    kitty-terminfo \
     cups \
     cups-filters \
     ghostscript \
