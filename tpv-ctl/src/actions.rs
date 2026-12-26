@@ -7,7 +7,7 @@ use crate::state::{CPUFREQ_SERVICE, KIOSK_ENV_PATH, KIOSK_NICE_DROPIN};
 pub fn gpu_flags_for_mode(mode: &str) -> Option<&'static str> {
     match mode {
         "cpu" => Some("--disable-gpu"),
-        "vulkan" => Some("--use-angle=vulkan --enable-features=Vulkan --ignore-gpu-blocklist"),
+        "vulkan" => Some("--use-angle=vulkan --ignore-gpu-blocklist --enable-angle-features=exposeES32ForTesting"),
         "opengl" => Some("--ignore-gpu-blocklist"),
         _ => None,
     }
@@ -138,7 +138,10 @@ pub fn restart_kiosk() -> (bool, String) {
         .args(["restart", "tpv-kiosk.service"])
         .output()
     {
-        Ok(res) if res.status.success() => (true, "Quiosc reiniciat correctament.".to_string()),
+        Ok(res) if res.status.success() => (
+            true,
+            "Quiosc reiniciat. Verifica 'En directe' al cap de ~15s (mentre Chromium inicia la GPU).".to_string(),
+        ),
         Ok(res) => {
             let err = String::from_utf8_lossy(&res.stderr).trim().to_string();
             (false, format!("Error reiniciant el quiosc: {err}"))

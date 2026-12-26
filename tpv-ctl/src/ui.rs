@@ -364,11 +364,12 @@ fn draw_header(f: &mut ratatui::Frame, area: Rect, app: &App) {
 
 fn draw_menu(f: &mut ratatui::Frame, area: Rect, app: &App) {
     let gpu_mismatch = app.state.gpu_mode_cfg != app.state.gpu_mode_live && app.state.kiosk_active;
+    let gpu_failed = app.state.gpu_mode_live == "fallback_cpu";
     let nice_mismatch = app.state.nice_live.map(|n| n != app.state.nice_cfg).unwrap_or(false);
 
     let gpu_badge = match app.state.gpu_mode_cfg.as_str() {
-        "cpu" => Span::styled("[ ● CPU (--disable-gpu) ]", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
-        "vulkan" => Span::styled("[ ◆ Vulkan ]", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
+        "cpu" => Span::styled("[ ● CPU (--disable-gpu, recomanat) ]", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+        "vulkan" => Span::styled("[ ◆ Vulkan (Exp., no recomanat) ]", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
         _ => Span::styled("[ ▲ OpenGL / ANGLE ]", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
     };
 
@@ -429,11 +430,17 @@ fn draw_menu(f: &mut ratatui::Frame, area: Rect, app: &App) {
         }
     };
 
+    let gpu_status_tag = if gpu_failed {
+        Span::styled("  ✖ FALLA: ha passat a programari", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD))
+    } else {
+        pending_tag(gpu_mismatch)
+    };
+
     let rows = vec![
         ListItem::new(Line::from(vec![
             Span::raw(format!("{:<32}", "Mode gràfic Chromium")),
             gpu_badge,
-            pending_tag(gpu_mismatch),
+            gpu_status_tag,
         ])),
         ListItem::new(Line::from(vec![
             Span::raw(format!("{:<32}", "Governador CPU (performance)")),
@@ -477,7 +484,7 @@ fn draw_menu(f: &mut ratatui::Frame, area: Rect, app: &App) {
 fn draw_detail(f: &mut ratatui::Frame, area: Rect, app: &App) {
     let text = match app.selected {
         0 => format!(
-            "Canvia entre CPU (--disable-gpu, recomanat a RPi 4), Vulkan i OpenGL.\nConfigurat: {}  |  En directe: {}",
+            "CPU (--disable-gpu) és el mode per defecte i recomanat. Vulkan/OpenGL són experimentals.\nConfigurat: {}  |  En directe (--type=gpu-process): {}",
             gpu_label(&app.state.gpu_mode_cfg),
             gpu_label(&app.state.gpu_mode_live)
         ),

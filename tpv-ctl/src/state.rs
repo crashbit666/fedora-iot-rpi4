@@ -72,24 +72,58 @@ pub fn get_env_value(env: &[(String, String)], key: &str) -> Option<String> {
 pub fn classify_chromium_flags(flags: &str) -> String {
     if flags.contains("--disable-gpu") {
         "cpu".to_string()
-    } else if flags.contains("--use-angle=vulkan") || flags.contains("Vulkan") {
+    } else if flags.contains("--use-angle=vulkan") || flags.contains("exposeES32ForTesting") {
         "vulkan".to_string()
     } else {
         "opengl".to_string()
     }
 }
 
+pub fn classify_gpu_process_cmdline(
+    cfg_mode: &str,
+    gpu_cmdline: Option<&str>,
+    main_running: bool,
+) -> String {
+    if !main_running {
+        return "stopped".to_string();
+    }
+    match gpu_cmdline {
+        None => {
+            if cfg_mode == "cpu" {
+                "cpu".to_string()
+            } else {
+                "fallback_cpu".to_string()
+            }
+        }
+        Some(cmd) if cmd.contains("--use-gl=disabled") => {
+            if cfg_mode == "cpu" {
+                "cpu".to_string()
+            } else {
+                "fallback_cpu".to_string()
+            }
+        }
+        Some(cmd) => {
+            if cmd.contains("--use-angle=vulkan") {
+                "vulkan".to_string()
+            } else {
+                "opengl".to_string()
+            }
+        }
+    }
+}
+
 pub fn gpu_label(mode: &str) -> &'static str {
     match mode {
-        "cpu" => "CPU (--disable-gpu)",
-        "vulkan" => "Vulkan (Experimental)",
-        "opengl" => "OpenGL / ANGLE (GPU)",
+        "cpu" => "CPU (programari, recomanat)",
+        "vulkan" => "Vulkan (Experimental, no recomanat)",
+        "opengl" => "OpenGL (GPU activa)",
+        "fallback_cpu" => "FALLA: ha passat a programari",
         "stopped" => "Aturat",
         _ => "Desconegut",
     }
 }
 
-pub fn get_live_chromium_cmdline() -> Option<String> {
+fn find_chromium_cmdline(want_gpu_process: bool) -> Option<String> {
     let entries = fs::read_dir("/proc").ok()?;
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -107,12 +141,27 @@ pub fn get_live_chromium_cmdline() -> Option<String> {
                 .map(|s| String::from_utf8_lossy(s))
                 .collect::<Vec<_>>()
                 .join(" ");
-            if text.contains("chromium-browser") && !text.contains("--type=") {
+            if !text.contains("chromium-browser") {
+                continue;
+            }
+            if want_gpu_process {
+                if text.contains("--type=gpu-process") {
+                    return Some(text);
+                }
+            } else if !text.contains("--type=") {
                 return Some(text);
             }
         }
     }
     None
+}
+
+pub fn get_live_chromium_cmdline() -> Option<String> {
+    find_chromium_cmdline(false)
+}
+
+pub fn get_live_chromium_gpu_cmdline() -> Option<String> {
+    find_chromium_cmdline(true)
 }
 
 pub fn get_live_governor() -> String {
@@ -213,10 +262,9 @@ pub fn get_control_state() -> ControlState {
     let flags = get_env_value(&env, "KIOSK_CHROMIUM_FLAGS").unwrap_or_else(|| "--disable-gpu".to_string());
     let gpu_mode_cfg = classify_chromium_flags(&flags);
 
-    let gpu_mode_live = match get_live_chromium_cmdline() {
-        Some(cmd) => classify_chromium_flags(&cmd),
-        None => "stopped".to_string(),
-    };
+    let main_running = get_live_chromium_cmdline().is_some();
+    let gpu_cmdline = get_live_chromium_gpu_cmdline();
+    let gpu_mode_live = classify_gpu_process_cmdline(&gpu_mode_cfg, gpu_cmdline.as_deref(), main_running);
 
     let governor_cfg = if PathBuf::from(CPUFREQ_SERVICE).exists() {
         "performance".to_string()
@@ -266,7 +314,31 @@ mod tests {
     #[test]
     fn test_classify_chromium_flags() {
         assert_eq!(classify_chromium_flags("--disable-gpu"), "cpu");
-        assert_eq!(classify_chromium_flags("--use-angle=vulkan --enable-features=Vulkan"), "vulkan");
+        assert_eq!(
+            classify_chromium_flags("--use-angle=vulkan --ignore-gpu-blocklist --enable-angle-features=exposeES32ForTesting"),
+            "vulkan"
+        );
         assert_eq!(classify_chromium_flags("--ignore-gpu-blocklist"), "opengl");
+    }
+
+    #[test]
+    fn test_classify_gpu_process_cmdline() {
+        assert_eq!(classify_gpu_process_cmdline("cpu", None, false), "stopped");
+        assert_eq!(
+            classify_gpu_process_cmdline("cpu", Some("chromium-browser --type=gpu-process --use-gl=disabled"), true),
+            "cpu"
+        );
+        assert_eq!(
+            classify_gpu_process_cmdline("vulkan", Some("chromium-browser --type=gpu-process --use-gl=disabled"), true),
+            "fallback_cpu"
+        );
+        assert_eq!(
+            classify_gpu_process_cmdline("vulkan", Some("chromium-browser --type=gpu-process --use-angle=vulkan"), true),
+            "vulkan"
+        );
+        assert_eq!(
+            classify_gpu_process_cmdline("opengl", Some("chromium-browser --type=gpu-process --use-gl=angle"), true),
+            "opengl"
+        );
     }
 }
