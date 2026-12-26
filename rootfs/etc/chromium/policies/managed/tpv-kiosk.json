@@ -1,6 +1,7 @@
 {
   "SilentPrintingEnabled": true,
   "PrintPreviewUseSystemDefaultPrinter": true,
+  "PrintHeaderFooter": false,
   "PrintingEnabled": true,
   "TranslateEnabled": false,
   "PasswordManagerEnabled": false,

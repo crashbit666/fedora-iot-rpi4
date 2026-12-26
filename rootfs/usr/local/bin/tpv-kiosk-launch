@@ -125,6 +125,19 @@ done
 mkdir -p "$PROFILE_DIR"
 rm -f "${PROFILE_DIR}/SingletonLock" "${PROFILE_DIR}/SingletonSocket" "${PROFILE_DIR}/SingletonCookie"
 
+# Assegura marges "Cap" (marginsType=1), sense capçaleres/peus i escala 100% per a POS-80
+PREFS_FILE="${PROFILE_DIR}/Default/Preferences"
+mkdir -p "${PROFILE_DIR}/Default"
+if [ ! -s "$PREFS_FILE" ]; then
+    printf '{}' >"$PREFS_FILE"
+fi
+APP_STATE='{"version":2,"recentDestinations":[{"id":"POS-80","origin":"local","account":"","capabilities":{},"displayName":"POS-80","extensionId":"","extensionName":""}],"isHeaderFooterEnabled":false,"marginsType":1,"scalingType":0,"scaling":"100"}'
+if jq --arg app_state "$APP_STATE" '.printing.print_preview_sticky_settings.appState = $app_state' "$PREFS_FILE" >"${PREFS_FILE}.tmp" 2>/dev/null; then
+    mv "${PREFS_FILE}.tmp" "$PREFS_FILE"
+else
+    rm -f "${PREFS_FILE}.tmp"
+fi
+
 exec chromium-browser \
     --ozone-platform=wayland \
     --enable-features=UseOzonePlatform \
