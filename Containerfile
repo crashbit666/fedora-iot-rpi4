@@ -44,6 +44,8 @@ RUN dnf -y install \
     gnome-kiosk-script-session \
     gnome-remote-desktop \
     gnome-keyring \
+    plymouth \
+    plymouth-theme-spinner \
     zenity \
     && dnf clean all \
     && rm -rf /var/cache/dnf /var/log/dnf*
@@ -69,6 +71,7 @@ COPY rootfs/ /
 RUN chmod 0755 /usr/local/bin/tpv-kiosk-launch /usr/local/bin/tpv-printer-setup /usr/local/bin/tpv-poweroff-prompt /usr/local/bin/tpv-ctl \
     && chmod 0755 /etc/greenboot/check/required.d/01-tpv-health.sh \
     && chmod 0440 /etc/sudoers.d/tpv-tailscale \
+    && plymouth-set-default-theme spinner \
     && ln -sf /usr/share/zoneinfo/Europe/Madrid /etc/localtime
 
 # Reconstruir initramfs dins /usr/lib/modules per incloure el quirk de l'adaptador USB-NVMe JMicron JMS583 (152d:0583)
