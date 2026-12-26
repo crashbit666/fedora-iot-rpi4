@@ -19,8 +19,8 @@
 ## 1. A casa (abans d'anar a la botiga)
 
 1. A GitHub (`github.com/crashbit666?tab=packages` → `fedora-iot-rpi4` → **Package settings**), comprova que el paquet és **Public**.
-2. Descarrega **Fedora IoT 45 ARM64 (`.raw.xz`)** i grava-la en un **segon SSD** (sense microSD).
-   - *Consell:* Si la graves amb `arm-image-installer`, hi pots deixar creat l'usuari `crashbit` i la teva clau pública `~/.ssh/id_ed25519.3.pub` per estalviar-te feina a la botiga.
+2. Grava **Fedora IoT 45 ARM64 (`.raw.xz`)** a l'SSD nou amb `kit-botiga/01-grava-ssd.sh` (amplia la partició arrel, afegeix el *quirk* JMicron i copia `02-activa-tpv.sh` + la clau pública dins `/boot/kit-tpv/`).
+   - *Seguretat:* No posis cap clau SSH **privada** (`id_ed25519.3`) dins l'USB del kit.
 
 ---
 
@@ -29,11 +29,9 @@
 1. Apaga la Raspberry Pi 4, **desconnecta l'SSD actual de producció** i guarda'l.
 2. Connecta l'**SSD nou** (al port USB 3.0 blau), el cable de xarxa, la pantalla, el teclat, el lector i la impressora **POS-80 encesa**.
 3. Encén la Pi i espera ~1 minut.
-4. Entra per SSH (port 22) des del portàtil a l'usuari que hagis creat (p. ex. `ssh crashbit@<IP-LOCAL>`), i executa aquestes **3 ordres** per instal·lar la nostra imatge del TPV:
+4. Inicia sessió localment a la consola de la Pi amb l'usuari `crashbit` (canvia la contrasenya inicial quan t'ho demani) i executa l'script ja copiat a `/boot`:
    ```bash
-   sudo bootc switch ghcr.io/crashbit666/fedora-iot-rpi4:latest
-   sudo rpm-ostree kargs --append="usb-storage.quirks=152d:0583:u"
-   sudo reboot
+   sudo bash /boot/kit-tpv/02-activa-tpv.sh
    ```
 
 ---
@@ -42,16 +40,12 @@
 
 Un cop reiniciada, la Pi ja té **la nostra imatge del TPV** (amb el tallafoc tancat a la LAN, només accessible per Tailscale):
 
-1. A la mateixa pantalla de la Pi (amb el teclat físic), prem **`Ctrl+Alt+F2`** (`tty2`), entra amb el teu usuari (`crashbit`) i activa **Tailscale**:
-   ```bash
-   sudo tailscale up --hostname=tpv-calantonia
-   ```
-   *(Obre l'enllaç que surti per pantalla al mòbil/portàtil per autoritzar-la, i torna a la pantalla gràfica amb **`Ctrl+Alt+F1`**. Si és una prova temporal, posa `--hostname=tpv-calantonia-prova`).*
+1. Si Tailscale encara no està autenticat, la pantalla del quiosc mostrarà automàticament una finestra amb l'enllaç **`https://login.tailscale.com/...`** (sense necessitat de prémer `Ctrl+Alt+F2`). Obre'l des del mòbil o portàtil, autoritza el dispositiu i prem **D'acord**. Tot seguit s'obrirà Odoo 20.
 2. A partir d'aquest moment ja hi pots entrar des del portàtil per SSH **exclusivament per Tailscale** (port **662**):
    ```bash
    ssh -p 662 -i ~/.ssh/id_ed25519.3 crashbit@tpv-calantonia
    ```
-3. *(Opcional)* Si vols canviar l'usuari/contrasenya d'RDP o la URL d'Odoo:
+3. *(Opcional)* La contrasenya aleatòria d'RDP es genera automàticament a `/var/lib/tpv/.local/share/gnome-remote-desktop/rdp-pass.txt`. Si vols fixar-ne una o canviar la URL d'Odoo:
    ```bash
    sudo nano /etc/kiosk.env
    sudo systemctl restart tpv-kiosk.service

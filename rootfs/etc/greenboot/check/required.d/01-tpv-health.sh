@@ -4,8 +4,8 @@ set -euo pipefail
 # Comprova que CUPS està actiu
 systemctl is-active --quiet cups.service
 
-# Comprova que el servei del quiosc arrenca correctament (màxim 30s de marge)
-for _ in $(seq 1 15); do
+# Comprova que el servei del quiosc arrenca correctament (màxim 60s de marge)
+for _ in $(seq 1 30); do
     if systemctl is-active --quiet tpv-kiosk.service; then
         exit 0
     fi

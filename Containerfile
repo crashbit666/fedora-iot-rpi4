@@ -68,6 +68,7 @@ COPY rootfs/ /
 
 RUN chmod 0755 /usr/local/bin/tpv-kiosk-launch /usr/local/bin/tpv-printer-setup /usr/local/bin/tpv-poweroff-prompt /usr/local/bin/tpv-ctl \
     && chmod 0755 /etc/greenboot/check/required.d/01-tpv-health.sh \
+    && chmod 0440 /etc/sudoers.d/tpv-tailscale \
     && ln -sf /usr/share/zoneinfo/Europe/Madrid /etc/localtime
 
 # Reconstruir initramfs dins /usr/lib/modules per incloure el quirk de l'adaptador USB-NVMe JMicron JMS583 (152d:0583)
@@ -90,6 +91,7 @@ RUN semanage port -a -t ssh_port_t -p tcp 662 \
 RUN systemctl enable \
     cups.service \
     firewalld.service \
+    greenboot-healthcheck.service \
     sshd.service \
     tailscaled.service \
     tpv-printer-setup.service \

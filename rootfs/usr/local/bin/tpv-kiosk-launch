@@ -10,7 +10,7 @@ RDP_DIR="/var/lib/tpv/.local/share/gnome-remote-desktop"
 RDP_CERT="${RDP_DIR}/rdp-tls.crt"
 RDP_KEY="${RDP_DIR}/rdp-tls.key"
 RDP_U="${RDP_USER:-tpv}"
-RDP_P="${RDP_PASSWORD:-tpv}"
+RDP_P="${RDP_PASSWORD:-}"
 
 # Configura el teclat català a GNOME/Mutter (gnome-kiosk) i evita que s'apagui la pantalla
 gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'es+cat')]" >/dev/null 2>&1 || true
@@ -41,6 +41,14 @@ fi
 
 # Configura RDP natiu (gnome-remote-desktop) dins la sessió Wayland
 mkdir -p "$RDP_DIR"
+RDP_PASS_FILE="$RDP_DIR/rdp-pass.txt"
+if [ -z "$RDP_P" ]; then
+    if [ ! -s "$RDP_PASS_FILE" ]; then
+        openssl rand -base64 12 >"$RDP_PASS_FILE" || true
+        chmod 600 "$RDP_PASS_FILE" || true
+    fi
+    RDP_P="$(cat "$RDP_PASS_FILE" 2>/dev/null || true)"
+fi
 if [ ! -f "$RDP_CERT" ] || [ ! -f "$RDP_KEY" ]; then
     openssl req -new -newkey rsa:2048 -days 3650 -nodes -x509 \
         -subj "/CN=tpv-calantonia" \
@@ -54,6 +62,32 @@ if command -v grdctl >/dev/null 2>&1 && [ -f "$RDP_CERT" ]; then
     timeout 5 grdctl rdp set-credentials "$RDP_U" "$RDP_P" >/dev/null 2>&1 || true
     timeout 5 grdctl rdp disable-view-only >/dev/null 2>&1 || true
     timeout 5 grdctl rdp enable >/dev/null 2>&1 || true
+fi
+
+# Si Tailscale no està autenticat, mostra l'enllaç d'autorització per pantalla
+if ! tailscale ip -4 >/dev/null 2>&1; then
+    TS_LOG="/tmp/tpv-tailscale-up.log"
+    rm -f "$TS_LOG"
+    sudo -n /usr/bin/tailscale up --hostname="${TAILSCALE_HOSTNAME:-tpv-calantonia}" >"$TS_LOG" 2>&1 &
+    TS_PID=$!
+
+    while ! tailscale ip -4 >/dev/null 2>&1; do
+        TS_URL="$(grep -Eo 'https://login\.tailscale\.com/[^[:space:]]+' "$TS_LOG" 2>/dev/null | tail -n1 || true)"
+        if [ -n "$TS_URL" ]; then
+            zenity --info \
+                --title="Activació de Tailscale — TPV Ca l'Antònia" \
+                --width=560 \
+                --text="Aquest TPV encara no està connectat a Tailscale.\n\nObre aquest enllaç des del mòbil o un altre ordinador per autoritzar-lo:\n\n<b>$TS_URL</b>\n\nQuan l'hagis autoritzat, prem D'acord." \
+                --ok-label="Ja l'he autoritzat / Comprova" >/dev/null 2>&1 || true
+        else
+            sleep 1
+            if ! kill -0 "$TS_PID" 2>/dev/null && ! tailscale ip -4 >/dev/null 2>&1; then
+                sudo -n /usr/bin/tailscale up --hostname="${TAILSCALE_HOSTNAME:-tpv-calantonia}" >"$TS_LOG" 2>&1 &
+                TS_PID=$!
+            fi
+        fi
+    done
+    rm -f "$TS_LOG"
 fi
 
 EXTRA_ARGS=()
