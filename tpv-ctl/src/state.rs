@@ -6,6 +6,7 @@ use std::process::Command;
 pub const KIOSK_ENV_PATH: &str = "/etc/kiosk.env";
 pub const KIOSK_NICE_DROPIN: &str = "/etc/systemd/system/tpv-kiosk.service.d/nice.conf";
 pub const CPUFREQ_SERVICE: &str = "/etc/systemd/system/tpv-cpufreq.service";
+pub const WATCHDOG_CONF: &str = "/etc/systemd/system.conf.d/10-watchdog.conf";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SystemMetrics {
@@ -14,6 +15,7 @@ pub struct SystemMetrics {
     pub mem_total_mb: u64,
     pub cpu_temp_c: Option<f64>,
     pub cpu_freq_mhz: Option<u64>,
+    pub bootc_version: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -26,8 +28,12 @@ pub struct ControlState {
     pub nice_live: Option<i32>,
     pub kiosk_active: bool,
     pub cups_active: bool,
+    pub printer_usb_connected: bool,
     pub printer_status: String,
     pub rdp_listening: bool,
+    pub ntp_synced: bool,
+    pub tailscale_ip: Option<String>,
+    pub watchdog_active: bool,
 }
 
 fn run_cmd(prog: &str, args: &[&str]) -> (i32, String) {
@@ -217,6 +223,37 @@ pub fn get_live_kiosk_nice() -> Option<i32> {
     nice_out.trim().parse::<i32>().ok()
 }
 
+pub fn has_usb_printer_device() -> bool {
+    let Ok(entries) = fs::read_dir("/sys/bus/usb/devices") else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let class_path = entry.path().join("bInterfaceClass");
+        if let Ok(class) = fs::read_to_string(class_path) {
+            if class.trim() == "07" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn get_bootc_version() -> String {
+    let (rc, out) = run_cmd("bootc", &["status", "--format=humanreadable"]);
+    if rc == 0 {
+        for line in out.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("Version:") {
+                let ver = rest.trim();
+                if !ver.is_empty() {
+                    return ver.to_string();
+                }
+            }
+        }
+    }
+    "N/A".to_string()
+}
+
 pub fn get_metrics() -> SystemMetrics {
     let hostname = fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
@@ -254,6 +291,7 @@ pub fn get_metrics() -> SystemMetrics {
         mem_total_mb: mem_total,
         cpu_temp_c,
         cpu_freq_mhz,
+        bootc_version: get_bootc_version(),
     }
 }
 
@@ -279,19 +317,36 @@ pub fn get_control_state() -> ControlState {
     let (rc_kiosk, _) = run_cmd("systemctl", &["is-active", "--quiet", "tpv-kiosk.service"]);
     let (rc_cups, _) = run_cmd("systemctl", &["is-active", "--quiet", "cups.service"]);
 
+    let printer_usb_connected = has_usb_printer_device();
     let (rc_p, out_p) = run_cmd("lpstat", &["-d", "-p", "POS-80"]);
     let printer_status = if rc_p == 0 && !out_p.is_empty() {
-        if out_p.contains("idle") || out_p.contains("repòs") || out_p.contains("enabled") {
-            "Activa (POS-80)".to_string()
+        if !printer_usb_connected {
+            "Cua OK, USB apagada/desconnectada".to_string()
+        } else if out_p.contains("idle") || out_p.contains("repòs") || out_p.contains("enabled") {
+            "Connectada (POS-80)".to_string()
         } else {
             out_p.lines().next().unwrap_or("Desconeguda").chars().take(36).collect()
         }
+    } else if printer_usb_connected {
+        "USB detectada, sense cua".to_string()
     } else {
         "Sense cua POS-80".to_string()
     };
 
     let (rc_ss, out_ss) = run_cmd("ss", &["-tln"]);
     let rdp_listening = rc_ss == 0 && out_ss.contains(":3389 ");
+
+    let (rc_ntp, out_ntp) = run_cmd("timedatectl", &["show", "-p", "NTPSynchronized", "--value"]);
+    let ntp_synced = rc_ntp == 0 && out_ntp.trim() == "yes";
+
+    let (rc_ts, out_ts) = run_cmd("tailscale", &["ip", "-4"]);
+    let tailscale_ip = if rc_ts == 0 {
+        out_ts.lines().next().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+
+    let watchdog_active = Path::new("/dev/watchdog0").exists() && Path::new(WATCHDOG_CONF).exists();
 
     ControlState {
         gpu_mode_cfg,
@@ -302,8 +357,12 @@ pub fn get_control_state() -> ControlState {
         nice_live,
         kiosk_active: rc_kiosk == 0,
         cups_active: rc_cups == 0,
+        printer_usb_connected,
         printer_status,
         rdp_listening,
+        ntp_synced,
+        tailscale_ip,
+        watchdog_active,
     }
 }
 

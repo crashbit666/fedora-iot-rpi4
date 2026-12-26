@@ -61,6 +61,13 @@ fn main() {
             s.printer_status,
             if s.rdp_listening { "actiu" } else { "inactiu" }
         );
+        println!(
+            "Sistema       -> NTP: {} | Tailscale: {} | Watchdog: {} | Imatge: {}",
+            if s.ntp_synced { "sincronitzat" } else { "sense hora" },
+            s.tailscale_ip.as_deref().unwrap_or("desconnectat"),
+            if s.watchdog_active { "actiu (14s)" } else { "inactiu" },
+            m.bootc_version
+        );
         return;
     }
 

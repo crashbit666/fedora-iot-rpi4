@@ -150,7 +150,24 @@ pub fn restart_kiosk() -> (bool, String) {
     }
 }
 
-pub fn check_bootc_updates() -> (bool, String) {
+pub fn reconfigure_printer() -> (bool, String) {
+    match Command::new("systemctl")
+        .args(["restart", "tpv-printer-setup.service"])
+        .output()
+    {
+        Ok(res) if res.status.success() => (
+            true,
+            "Configuració de la impressora POS-80 actualitzada.".to_string(),
+        ),
+        Ok(res) => {
+            let err = String::from_utf8_lossy(&res.stderr).trim().to_string();
+            (false, format!("Error reconfigurant impressora: {err}"))
+        }
+        Err(e) => (false, format!("Error executant systemctl: {e}")),
+    }
+}
+
+pub fn check_bootc_updates() -> (bool, bool, String) {
     match Command::new("bootc").args(["upgrade", "--check"]).output() {
         Ok(res) => {
             let mut combined = String::from_utf8_lossy(&res.stdout).into_owned();
@@ -167,9 +184,57 @@ pub fn check_bootc_updates() -> (bool, String) {
                 .unwrap_or("Sense resposta de bootc")
                 .trim()
                 .to_string();
-            (res.status.success(), summary)
+            let has_update = res.status.success() && !combined.contains("No changes in:");
+            (res.status.success(), has_update, summary)
+        }
+        Err(e) => (false, false, format!("No s'ha pogut executar bootc: {e}")),
+    }
+}
+
+pub fn apply_bootc_upgrade() -> (bool, String) {
+    match Command::new("bootc").args(["upgrade", "--apply"]).output() {
+        Ok(res) if res.status.success() => (
+            true,
+            "Actualització aplicada; la Pi es reiniciarà tot seguit.".to_string(),
+        ),
+        Ok(res) => {
+            let err = String::from_utf8_lossy(&res.stderr).trim().to_string();
+            (false, format!("Error actualitzant amb bootc: {err}"))
         }
         Err(e) => (false, format!("No s'ha pogut executar bootc: {e}")),
+    }
+}
+
+pub fn fetch_recent_logs() -> Vec<String> {
+    let out = Command::new("journalctl")
+        .args([
+            "-u",
+            "tpv-kiosk.service",
+            "-u",
+            "greenboot-healthcheck.service",
+            "-u",
+            "tpv-printer-setup.service",
+            "-n",
+            "35",
+            "--no-pager",
+            "--output=short",
+        ])
+        .output();
+    match out {
+        Ok(res) if res.status.success() => {
+            let text = String::from_utf8_lossy(&res.stdout);
+            let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
+            if lines.is_empty() {
+                vec!["(Cap registre recent trobat)".to_string()]
+            } else {
+                lines
+            }
+        }
+        Ok(res) => vec![format!(
+            "Error llegint logs: {}",
+            String::from_utf8_lossy(&res.stderr).trim()
+        )],
+        Err(e) => vec![format!("No s'ha pogut executar journalctl: {e}")],
     }
 }
 
@@ -198,7 +263,7 @@ mod tests {
         assert_eq!(get_env_value(&parsed, "KIOSK_LANG").as_deref(), Some("ca"));
         assert!(get_env_value(&parsed, "KIOSK_CHROMIUM_FLAGS")
             .unwrap()
-            .contains("--use-angle=vulkan"));
+            .contains("exposeES32ForTesting"));
 
         let _ = fs::remove_file(&env);
     }
