@@ -12,8 +12,9 @@ RDP_KEY="${RDP_DIR}/rdp-tls.key"
 RDP_U="${RDP_USER:-tpv}"
 RDP_P="${RDP_PASSWORD:-}"
 
-# Configura el teclat català a GNOME/Mutter (gnome-kiosk) i evita que s'apagui la pantalla
+# Configura el teclat català a GNOME/Mutter (gnome-kiosk), activa Bloq Núm i evita que s'apagui la pantalla
 gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'es+cat')]" >/dev/null 2>&1 || true
+gsettings set org.gnome.desktop.peripherals.keyboard numlock-state true >/dev/null 2>&1 || true
 gsettings set org.gnome.desktop.session idle-delay 0 >/dev/null 2>&1 || true
 
 # Drecera Ctrl+Alt+Q per apagar el TPV netament amb confirmació
