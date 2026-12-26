@@ -101,7 +101,8 @@ RUN systemctl enable \
     tpv-kiosk.service \
     && systemctl --global enable gnome-remote-desktop.service \
     && systemctl disable bootc-fetch-apply-updates.timer \
-    && systemctl mask rpm-ostree-countme.timer rpm-ostree-countme.service
+    && systemctl mask rpm-ostree-countme.timer rpm-ostree-countme.service \
+        sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
 
 # Verificació d'integritat bootc / SELinux
 RUN bootc container lint
