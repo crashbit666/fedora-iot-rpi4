@@ -64,23 +64,34 @@ if command -v grdctl >/dev/null 2>&1 && [ -f "$RDP_CERT" ]; then
     timeout 5 grdctl rdp enable >/dev/null 2>&1 || true
 fi
 
-# Si Tailscale no està autenticat, mostra l'enllaç d'autorització per pantalla
+# Si Tailscale no està autenticat, mostra l'enllaç d'autorització (amb escapatòria per no bloquejar mai la caixa)
 if ! tailscale ip -4 >/dev/null 2>&1; then
     TS_LOG="/tmp/tpv-tailscale-up.log"
     rm -f "$TS_LOG"
     sudo -n /usr/bin/tailscale up --hostname="${TAILSCALE_HOSTNAME:-tpv-calantonia}" >"$TS_LOG" 2>&1 &
     TS_PID=$!
 
+    WAIT_SECS=0
     while ! tailscale ip -4 >/dev/null 2>&1; do
         TS_URL="$(grep -Eo 'https://login\.tailscale\.com/[^[:space:]]+' "$TS_LOG" 2>/dev/null | tail -n1 || true)"
         if [ -n "$TS_URL" ]; then
-            zenity --info \
+            RC=0
+            zenity --question \
                 --title="Activació de Tailscale — TPV Ca l'Antònia" \
                 --width=560 \
-                --text="Aquest TPV encara no està connectat a Tailscale.\n\nObre aquest enllaç des del mòbil o un altre ordinador per autoritzar-lo:\n\n<b>$TS_URL</b>\n\nQuan l'hagis autoritzat, prem D'acord." \
-                --ok-label="Ja l'he autoritzat / Comprova" >/dev/null 2>&1 || true
+                --timeout=120 \
+                --text="Aquest TPV encara no està connectat a Tailscale.\n\nObre aquest enllaç des del mòbil o un altre ordinador per autoritzar-lo:\n\n<b>$TS_URL</b>\n\nQuan l'hagis autoritzat, prem <b>Comprova</b>. Si necessites obrir la caixa ara, prem <b>Continua sense Tailscale</b> (o espera 2 minuts)." \
+                --ok-label="Ja l'he autoritzat / Comprova" \
+                --cancel-label="Continua sense Tailscale" >/dev/null 2>&1 || RC=$?
+            if [ "$RC" -ne 0 ]; then
+                break
+            fi
         else
+            if [ "$WAIT_SECS" -ge 20 ]; then
+                break
+            fi
             sleep 1
+            WAIT_SECS=$((WAIT_SECS + 1))
             if ! kill -0 "$TS_PID" 2>/dev/null && ! tailscale ip -4 >/dev/null 2>&1; then
                 sudo -n /usr/bin/tailscale up --hostname="${TAILSCALE_HOSTNAME:-tpv-calantonia}" >"$TS_LOG" 2>&1 &
                 TS_PID=$!
