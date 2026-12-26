@@ -1,1 +1,1 @@
-tpv ALL=(root) NOPASSWD: /usr/bin/tailscale up *, /usr/bin/tailscale status *
+tpv ALL=(root) NOPASSWD: /usr/bin/tailscale up --hostname=tpv-calantonia

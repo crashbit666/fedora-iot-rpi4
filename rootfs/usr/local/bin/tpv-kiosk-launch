@@ -66,6 +66,14 @@ if command -v grdctl >/dev/null 2>&1 && [ -f "$RDP_CERT" ]; then
     timeout 5 grdctl rdp enable >/dev/null 2>&1 || true
 fi
 
+# La RPi 4 no té RTC: espera com a màxim 30s que NTP sincronitzi l'hora abans de comprovar Tailscale/Odoo
+for _ in $(seq 1 30); do
+    if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)" = "yes" ]; then
+        break
+    fi
+    sleep 1
+done
+
 # Si Tailscale no està autenticat, mostra l'enllaç d'autorització (amb escapatòria per no bloquejar mai la caixa)
 if ! tailscale ip -4 >/dev/null 2>&1; then
     TS_LOG="/tmp/tpv-tailscale-up.log"
