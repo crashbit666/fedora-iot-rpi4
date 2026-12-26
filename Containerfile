@@ -1,8 +1,9 @@
 ARG FEDORA_VERSION=45
 
 # Etapa de compilació de tpv-ctl (Rust + Ratatui)
-FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION} AS tpv-ctl-builder
-RUN dnf -y install cargo rust && dnf clean all
+FROM quay.io/fedora/fedora:${FEDORA_VERSION} AS tpv-ctl-builder
+ENV CARGO_HOME=/tmp/cargo
+RUN dnf -y install cargo rust gcc && dnf clean all
 WORKDIR /build
 COPY tpv-ctl/Cargo.toml tpv-ctl/Cargo.lock ./
 COPY tpv-ctl/src ./src
