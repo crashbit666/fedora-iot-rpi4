@@ -1,2 +1,0 @@
-#!/usr/bin/bash
-exec env PYTHONPATH=/usr/local/lib python3 -m tpv_tui.cli "$@"

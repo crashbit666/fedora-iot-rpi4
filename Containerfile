@@ -1,4 +1,13 @@
 ARG FEDORA_VERSION=45
+
+# Etapa de compilació de tpv-ctl (Rust + Ratatui)
+FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION} AS tpv-ctl-builder
+RUN dnf -y install cargo rust && dnf clean all
+WORKDIR /build
+COPY tpv-ctl/Cargo.toml tpv-ctl/Cargo.lock ./
+COPY tpv-ctl/src ./src
+RUN cargo build --release --locked
+
 FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION}
 
 LABEL org.opencontainers.image.title="TPV Ca l'Antònia - Fedora IoT bootc (RPi 4 ARM64)"
@@ -68,6 +77,7 @@ RUN chmod 0755 /usr/lib/cups/filter/rastertozj \
 
 # Configuració del sistema (usuari quiosc, directoris persistents, idioma, teclat, JMicron quirk)
 COPY rootfs/ /
+COPY --from=tpv-ctl-builder /build/target/release/tpv-ctl /usr/local/bin/tpv-ctl
 
 RUN chmod 0755 /usr/local/bin/tpv-kiosk-launch /usr/local/bin/tpv-printer-setup /usr/local/bin/tpv-poweroff-prompt /usr/local/bin/tpv-ctl \
     && chmod 0755 /etc/greenboot/check/required.d/01-tpv-health.sh \
