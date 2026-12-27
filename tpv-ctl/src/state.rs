@@ -272,24 +272,32 @@ fn find_primary_block_device() -> Option<String> {
     candidates.into_iter().next()
 }
 
+fn query_smart_json(dev: &str, device_type: Option<&str>) -> Option<serde_json::Value> {
+    let (_rc, out) = match device_type {
+        Some(dt) => run_cmd("smartctl", &["-d", dt, "-H", "-A", "-j", dev]),
+        None => run_cmd("smartctl", &["-H", "-A", "-j", dev]),
+    };
+    if out.is_empty() {
+        return None;
+    }
+    let val = serde_json::from_str::<serde_json::Value>(&out).ok()?;
+    val.get("smart_status")
+        .and_then(|s| s.get("passed"))
+        .and_then(|p| p.as_bool())
+        .map(|_| val)
+}
+
 pub fn get_ssd_health() -> String {
     let Some(dev) = find_primary_block_device() else {
         return "N/A".to_string();
     };
-    let (rc, out) = run_cmd("smartctl", &["-H", "-A", "-j", &dev]);
-    if out.is_empty() {
-        return "N/A".to_string();
-    }
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&out) else {
-        return if rc == 0 { "SA".to_string() } else { "Sense SMART".to_string() };
-    };
-    let passed = val
-        .get("smart_status")
-        .and_then(|s| s.get("passed"))
-        .and_then(|p| p.as_bool());
-    let Some(ok) = passed else {
+    let val = query_smart_json(&dev, None)
+        .or_else(|| query_smart_json(&dev, Some("sntjmicron")))
+        .or_else(|| query_smart_json(&dev, Some("sat")));
+    let Some(val) = val else {
         return "Sense SMART (USB)".to_string();
     };
+    let ok = val["smart_status"]["passed"].as_bool().unwrap_or(false);
 
     let mut parts = vec![if ok { "SA".to_string() } else { "ERROR!".to_string() }];
     if let Some(wear) = val
