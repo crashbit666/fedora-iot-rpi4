@@ -37,6 +37,7 @@ RUN dnf -y install \
     cups-filters \
     ghostscript \
     usbutils \
+    smartmontools \
     firewalld \
     openssh-server \
     policycoreutils-python-utils \
@@ -94,14 +95,16 @@ RUN kver="$(ls -1 /lib/modules | head -n1)" \
 
 # SELinux i tallafoc estricte: només SSH 662 per tailscale0 i Tailscale 41641/udp a la xarxa física
 RUN semanage port -a -t ssh_port_t -p tcp 662 \
-    && firewall-offline-cmd --zone=public --remove-service=ssh || true \
-    && firewall-offline-cmd --zone=public --remove-service=cockpit || true \
-    && firewall-offline-cmd --zone=public --remove-service=dhcpv6-client || true \
+    && firewall-offline-cmd --zone=public \
+        --remove-service-from-zone=ssh \
+        --remove-service-from-zone=mdns \
+        --remove-service-from-zone=dhcpv6-client \
     && firewall-offline-cmd --zone=public --add-port=41641/udp \
     && firewall-offline-cmd --new-zone=tpv-tailscale \
     && firewall-offline-cmd --zone=tpv-tailscale --set-target=DROP \
     && firewall-offline-cmd --zone=tpv-tailscale --add-interface=tailscale0 \
-    && firewall-offline-cmd --zone=tpv-tailscale --add-port=662/tcp
+    && firewall-offline-cmd --zone=tpv-tailscale --add-port=662/tcp \
+    && ! firewall-offline-cmd --zone=public --list-services | grep -qw ssh
 
 # Habilitar serveis del TPV (actualitzacions manuals supervisades amb 'sudo bootc upgrade --apply')
 RUN systemctl enable \

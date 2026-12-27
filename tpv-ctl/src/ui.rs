@@ -19,7 +19,9 @@ use crate::actions::{
     apply_bootc_upgrade, check_bootc_updates, fetch_recent_logs, reconfigure_printer,
     restart_kiosk, set_cpu_governor, set_gpu_mode_default, set_kiosk_nice_default,
 };
-use crate::state::{get_control_state, get_metrics, gpu_label, ControlState, SystemMetrics};
+use crate::state::{
+    get_control_state, get_metrics, get_metrics_with_version, gpu_label, ControlState, SystemMetrics,
+};
 
 const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -80,7 +82,8 @@ impl App {
     }
 
     fn refresh(&mut self) {
-        self.metrics = get_metrics();
+        let cached_ver = self.metrics.bootc_version.clone();
+        self.metrics = get_metrics_with_version(Some(&cached_ver));
         self.state = get_control_state();
         self.last_refresh = Instant::now();
     }

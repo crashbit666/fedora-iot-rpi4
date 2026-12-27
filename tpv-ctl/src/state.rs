@@ -238,7 +238,7 @@ pub fn has_usb_printer_device() -> bool {
     false
 }
 
-fn get_bootc_version() -> String {
+pub fn get_bootc_version() -> String {
     let (rc, out) = run_cmd("bootc", &["status", "--format=humanreadable"]);
     if rc == 0 {
         for line in out.lines() {
@@ -254,7 +254,7 @@ fn get_bootc_version() -> String {
     "N/A".to_string()
 }
 
-pub fn get_metrics() -> SystemMetrics {
+pub fn get_metrics_with_version(cached_bootc_version: Option<&str>) -> SystemMetrics {
     let hostname = fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "localhost".to_string());
@@ -285,14 +285,23 @@ pub fn get_metrics() -> SystemMetrics {
         .and_then(|s| s.trim().parse::<u64>().ok())
         .map(|v| v / 1000);
 
+    let bootc_version = match cached_bootc_version {
+        Some(v) => v.to_string(),
+        None => get_bootc_version(),
+    };
+
     SystemMetrics {
         hostname,
         mem_used_mb: mem_total.saturating_sub(mem_avail),
         mem_total_mb: mem_total,
         cpu_temp_c,
         cpu_freq_mhz,
-        bootc_version: get_bootc_version(),
+        bootc_version,
     }
+}
+
+pub fn get_metrics() -> SystemMetrics {
+    get_metrics_with_version(None)
 }
 
 pub fn get_control_state() -> ControlState {

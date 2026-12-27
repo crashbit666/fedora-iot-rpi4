@@ -1,0 +1,2 @@
+# Restaura l'última hora coneguda des del fitxer drift en arrencar (la RPi 4 no té RTC)
+OPTIONS="-s"
