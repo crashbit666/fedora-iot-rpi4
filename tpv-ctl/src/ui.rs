@@ -20,7 +20,7 @@ use crate::actions::{
     restart_kiosk, set_cpu_governor, set_gpu_mode_default, set_kiosk_nice_default,
 };
 use crate::state::{
-    get_control_state, get_metrics, get_metrics_with_version, gpu_label, ControlState, SystemMetrics,
+    get_control_state, get_metrics, get_metrics_with_cached, gpu_label, ControlState, SystemMetrics,
 };
 
 const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -83,7 +83,8 @@ impl App {
 
     fn refresh(&mut self) {
         let cached_ver = self.metrics.bootc_version.clone();
-        self.metrics = get_metrics_with_version(Some(&cached_ver));
+        let cached_ssd = self.metrics.ssd_health.clone();
+        self.metrics = get_metrics_with_cached(Some(&cached_ver), Some(&cached_ssd));
         self.state = get_control_state();
         self.last_refresh = Instant::now();
     }
@@ -323,7 +324,9 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
                     KeyCode::Char('r' | 'R') => app.start_task(TaskKind::RestartingKiosk),
                     KeyCode::Char('l' | 'L') => app.open_logs(),
                     KeyCode::F(5) => {
-                        app.refresh();
+                        app.metrics = get_metrics();
+                        app.state = get_control_state();
+                        app.last_refresh = Instant::now();
                         app.status_ok = true;
                         app.status_msg = "Estat refrescat en temps real.".to_string();
                     }
@@ -481,6 +484,18 @@ fn draw_header(f: &mut ratatui::Frame, area: Rect, app: &App) {
         } else {
             Span::styled("Inactiu", Style::default().fg(Color::DarkGray))
         },
+        Span::raw("  │  "),
+        Span::styled("SSD: ", Style::default().fg(Color::DarkGray)),
+        Span::styled(
+            &app.metrics.ssd_health,
+            Style::default().fg(if app.metrics.ssd_health.starts_with("SA") {
+                Color::Green
+            } else if app.metrics.ssd_health.starts_with("ERROR") {
+                Color::Red
+            } else {
+                Color::Gray
+            }),
+        ),
     ]);
 
     let block = Block::bordered()

@@ -16,6 +16,7 @@ pub struct SystemMetrics {
     pub cpu_temp_c: Option<f64>,
     pub cpu_freq_mhz: Option<u64>,
     pub bootc_version: String,
+    pub ssd_health: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -254,7 +255,64 @@ pub fn get_bootc_version() -> String {
     "N/A".to_string()
 }
 
-pub fn get_metrics_with_version(cached_bootc_version: Option<&str>) -> SystemMetrics {
+fn find_primary_block_device() -> Option<String> {
+    let entries = fs::read_dir("/sys/block").ok()?;
+    let mut candidates: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("nvme") || name.starts_with("sd") {
+                Some(format!("/dev/{name}"))
+            } else {
+                None
+            }
+        })
+        .collect();
+    candidates.sort();
+    candidates.into_iter().next()
+}
+
+pub fn get_ssd_health() -> String {
+    let Some(dev) = find_primary_block_device() else {
+        return "N/A".to_string();
+    };
+    let (rc, out) = run_cmd("smartctl", &["-H", "-A", "-j", &dev]);
+    if out.is_empty() {
+        return "N/A".to_string();
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&out) else {
+        return if rc == 0 { "SA".to_string() } else { "Sense SMART".to_string() };
+    };
+    let passed = val
+        .get("smart_status")
+        .and_then(|s| s.get("passed"))
+        .and_then(|p| p.as_bool());
+    let Some(ok) = passed else {
+        return "Sense SMART (USB)".to_string();
+    };
+
+    let mut parts = vec![if ok { "SA".to_string() } else { "ERROR!".to_string() }];
+    if let Some(wear) = val
+        .get("nvme_smart_health_information_log")
+        .and_then(|n| n.get("percentage_used"))
+        .and_then(|w| w.as_u64())
+    {
+        parts.push(format!("desgast {wear}%"));
+    }
+    if let Some(temp) = val
+        .get("temperature")
+        .and_then(|t| t.get("current"))
+        .and_then(|c| c.as_i64())
+    {
+        parts.push(format!("{temp}°C"));
+    }
+    parts.join(" · ")
+}
+
+pub fn get_metrics_with_cached(
+    cached_bootc_version: Option<&str>,
+    cached_ssd_health: Option<&str>,
+) -> SystemMetrics {
     let hostname = fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "localhost".to_string());
@@ -289,6 +347,10 @@ pub fn get_metrics_with_version(cached_bootc_version: Option<&str>) -> SystemMet
         Some(v) => v.to_string(),
         None => get_bootc_version(),
     };
+    let ssd_health = match cached_ssd_health {
+        Some(s) => s.to_string(),
+        None => get_ssd_health(),
+    };
 
     SystemMetrics {
         hostname,
@@ -297,11 +359,12 @@ pub fn get_metrics_with_version(cached_bootc_version: Option<&str>) -> SystemMet
         cpu_temp_c,
         cpu_freq_mhz,
         bootc_version,
+        ssd_health,
     }
 }
 
 pub fn get_metrics() -> SystemMetrics {
-    get_metrics_with_version(None)
+    get_metrics_with_cached(None, None)
 }
 
 pub fn get_control_state() -> ControlState {
