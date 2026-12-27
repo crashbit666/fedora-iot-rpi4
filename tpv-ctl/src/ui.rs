@@ -16,17 +16,20 @@ use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, ListState, Para
 use ratatui::Terminal;
 
 use crate::actions::{
-    apply_bootc_upgrade, cancel_print_jobs, check_bootc_updates, clear_chromium_cache,
-    fetch_logs_by_filter, fetch_tailscale_status, force_ntp_sync, print_test_ticket,
-    read_rdp_password, reconfigure_printer, regenerate_rdp_password, restart_cups, restart_kiosk,
-    rollback_bootc, set_cpu_governor, set_gpu_mode_default, set_kiosk_nice_default, system_power,
-    test_network_connectivity, toggle_kiosk, toggle_printer_queue, LogFilter,
+    apply_bootc_upgrade, apply_recommended_defaults, cancel_print_jobs, check_bootc_updates,
+    clear_chromium_cache, fetch_logs_by_filter, fetch_tailscale_status, force_ntp_sync,
+    generate_support_report, print_test_ticket, read_rdp_password, reconfigure_printer,
+    regenerate_rdp_password, restart_cups, restart_kiosk, rollback_bootc, set_cpu_governor,
+    set_gpu_mode_default, set_kiosk_nice_default, system_power, test_network_connectivity,
+    toggle_kiosk, toggle_printer_queue, LogFilter,
 };
 use crate::state::{
-    get_control_state, get_metrics, get_metrics_with_cached, gpu_label, ControlState, SystemMetrics,
+    get_control_state_with_cached, get_metrics, get_metrics_with_cached, gpu_label,
+    CachedExpensive, ControlState, KernelCounters, SystemMetrics,
 };
 
 const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const SALE_WARNING: &str = "Comprova que no hi hagi cap venda a mitges ni pendent de sincronitzar.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TabKind {
@@ -48,16 +51,17 @@ impl TabKind {
 
     fn item_count(self) -> usize {
         match self {
-            Self::Kiosk => 6,
+            Self::Kiosk => 7,
             Self::Printer => 5,
             Self::Network => 5,
-            Self::System => 9,
+            Self::System => 11,
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TaskKind {
+    ApplyingRecommended,
     RestartingKiosk,
     ToggleKiosk(bool),
     ClearingCache,
@@ -71,6 +75,7 @@ enum TaskKind {
     CheckingUpdates,
     ApplyingUpgrade,
     RollingBack,
+    GeneratingReport,
     Rebooting,
     PoweringOff,
 }
@@ -78,21 +83,23 @@ enum TaskKind {
 impl TaskKind {
     fn label(self) -> &'static str {
         match self {
+            Self::ApplyingRecommended => "Aplicant valors recomanats...",
             Self::RestartingKiosk => "Reiniciant tpv-kiosk.service...",
             Self::ToggleKiosk(true) => "Iniciant tpv-kiosk.service...",
             Self::ToggleKiosk(false) => "Aturant tpv-kiosk.service...",
-            Self::ClearingCache => "Netejant memòria cau de Chromium...",
+            Self::ClearingCache => "Aturant quiosc i netejant cau de Chromium...",
             Self::PrintingTest => "Enviant tiquet de prova a POS-80...",
             Self::CancelingJobs => "Buidant cua de POS-80...",
             Self::TogglePrinter(true) => "Reprenent cua POS-80...",
             Self::TogglePrinter(false) => "Pausant cua POS-80...",
             Self::ReconfiguringPrinter => "Reconfigurant impressora POS-80...",
             Self::RestartingCups => "Reiniciant servei CUPS...",
-            Self::TestingNetwork => "Comprovant latència cap a Odoo i Inventari...",
+            Self::TestingNetwork => "Provant Odoo i Inventari per HTTPS...",
             Self::SyncingNtp => "Sincronitzant rellotge amb chronyc...",
             Self::CheckingUpdates => "Comprovant actualitzacions a ghcr.io...",
             Self::ApplyingUpgrade => "Aplicant actualització bootc (reiniciarà en acabar)...",
             Self::RollingBack => "Aplicant rollback bootc (reiniciarà en acabar)...",
+            Self::GeneratingReport => "Generant informe de suport (0600)...",
             Self::Rebooting => "Reiniciant la Raspberry Pi...",
             Self::PoweringOff => "Apagant la Raspberry Pi...",
         }
@@ -116,9 +123,12 @@ struct RunningTask {
 
 #[derive(Clone, Copy)]
 enum ConfirmAction {
+    ApplyRecommended,
     RestartKiosk,
+    ClearCache,
     StopKiosk,
     PrintTest,
+    CancelJobs,
     RegenRdp,
     ApplyUpgrade,
     RollbackBootc,
@@ -140,6 +150,12 @@ enum Modal {
     },
 }
 
+enum CaixaStatus {
+    Green(String),
+    Yellow(String),
+    Red(String),
+}
+
 struct App {
     metrics: SystemMetrics,
     state: ControlState,
@@ -149,38 +165,74 @@ struct App {
     status_ok: bool,
     modal: Option<Modal>,
     running_task: Option<RunningTask>,
-    spinner_idx: usize,
+    bg_refresh_rx: Option<Receiver<(SystemMetrics, ControlState, bool)>>,
     last_refresh: Instant,
+    last_fw_refresh: Instant,
+    spinner_idx: usize,
 }
 
 impl App {
     fn new() -> Self {
+        let now = Instant::now();
         Self {
             metrics: get_metrics(),
-            state: get_control_state(),
+            state: get_control_state_fast_init(),
             tab: 0,
             selected: [0; 4],
-            status_msg: "Lectura en temps real contra /proc, sysfs i systemd.".to_string(),
+            status_msg: "Lectura en temps real (fil en segon pla).".to_string(),
             status_ok: true,
             modal: None,
             running_task: None,
+            bg_refresh_rx: None,
+            last_refresh: now,
+            last_fw_refresh: now,
             spinner_idx: 0,
-            last_refresh: Instant::now(),
         }
     }
 
-    fn refresh(&mut self, full: bool) {
-        if full {
-            self.metrics = get_metrics();
-        } else {
-            let v = self.metrics.bootc_version.clone();
-            let r = self.metrics.bootc_rollback.clone();
-            let sh = self.metrics.ssd_health.clone();
-            let sd = self.metrics.ssd_detail.clone();
-            self.metrics = get_metrics_with_cached(Some(&v), Some(&r), Some((&sh, &sd)));
+    fn start_bg_refresh(&mut self, full: bool, refresh_fw: bool) {
+        if self.bg_refresh_rx.is_some() {
+            return;
         }
-        self.state = get_control_state();
-        self.last_refresh = Instant::now();
+        let cache = if full {
+            CachedExpensive::default()
+        } else {
+            CachedExpensive {
+                bootc_version: Some(self.metrics.bootc_version.clone()),
+                bootc_age_days: Some(self.metrics.bootc_age_days),
+                bootc_rollback: Some(self.metrics.bootc_rollback.clone()),
+                ssd_health: Some((self.metrics.ssd_health.clone(), self.metrics.ssd_detail.clone())),
+                fw_zones: if refresh_fw {
+                    None
+                } else {
+                    Some((self.state.fw_public.clone(), self.state.fw_tailscale.clone()))
+                },
+                kernel_counters: Some(self.metrics.kernel_counters.clone()),
+                odoo_https: None,
+            }
+        };
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let m = get_metrics_with_cached(&cache);
+            let s = get_control_state_with_cached(&cache);
+            let _ = tx.send((m, s, refresh_fw || full));
+        });
+        self.bg_refresh_rx = Some(rx);
+    }
+
+    fn poll_bg_refresh(&mut self) {
+        let Some(rx) = &self.bg_refresh_rx else {
+            return;
+        };
+        if let Ok((m, s, updated_fw)) = rx.try_recv() {
+            self.metrics = m;
+            self.state = s;
+            self.last_refresh = Instant::now();
+            if updated_fw {
+                self.last_fw_refresh = Instant::now();
+            }
+            self.bg_refresh_rx = None;
+        }
     }
 
     fn current_tab(&self) -> TabKind {
@@ -191,6 +243,49 @@ impl App {
         self.selected[self.tab]
     }
 
+    fn caixa_status(&self) -> CaixaStatus {
+        let mut reds = Vec::new();
+        let mut yellows = Vec::new();
+
+        if !self.state.chromium_alive {
+            reds.push("Chromium aturat");
+        }
+        if !self.state.odoo_https_ok {
+            reds.push("Odoo HTTPS caigut");
+        }
+        if self.metrics.ssd_health.starts_with("ERROR") {
+            reds.push("Error SMART SSD");
+        }
+        if self.metrics.disk_var_pct >= 95 {
+            reds.push("/var ple (>95%)");
+        } else if self.metrics.disk_var_pct >= 85 {
+            yellows.push("/var >85%");
+        }
+
+        if !self.state.cups_active || !self.state.printer_usb_connected || !self.state.printer_enabled {
+            yellows.push("POS-80 no llesta");
+        }
+        if !self.state.ntp_synced {
+            yellows.push("Sense hora NTP");
+        }
+        if let Some(days) = self.metrics.bootc_age_days {
+            if days > 14 {
+                yellows.push("Imatge >14 dies");
+            }
+        }
+
+        if !reds.is_empty() {
+            CaixaStatus::Red(reds.join(" · "))
+        } else if !yellows.is_empty() {
+            CaixaStatus::Yellow(yellows.join(" · "))
+        } else {
+            CaixaStatus::Green(format!(
+                "Odoo HTTPS OK · POS-80 OK · Chromium OK · NTP OK · /var {}",
+                self.metrics.disk_var
+            ))
+        }
+    }
+
     fn start_task(&mut self, kind: TaskKind) {
         if self.running_task.is_some() {
             return;
@@ -198,6 +293,10 @@ impl App {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let out = match kind {
+                TaskKind::ApplyingRecommended => {
+                    let (ok, msg) = apply_recommended_defaults();
+                    TaskOutcome::Standard(ok, msg)
+                }
                 TaskKind::CheckingUpdates => {
                     let (ok, has_update, summary) = check_bootc_updates();
                     TaskOutcome::UpdateCheck {
@@ -254,6 +353,10 @@ impl App {
                     let (ok, msg) = force_ntp_sync();
                     TaskOutcome::Standard(ok, msg)
                 }
+                TaskKind::GeneratingReport => {
+                    let (ok, msg) = generate_support_report();
+                    TaskOutcome::Standard(ok, msg)
+                }
                 TaskKind::Rebooting => {
                     let (ok, msg) = system_power(true);
                     TaskOutcome::Standard(ok, msg)
@@ -294,7 +397,7 @@ impl App {
                         self.modal = Some(Modal::Confirm {
                             title: " Actualització disponible ".to_string(),
                             body: format!(
-                                "Nova imatge detectada ({summary}). Actualitzar i reiniciar la Pi ara?"
+                                "Nova imatge detectada ({summary}).\n{SALE_WARNING}\nActualitzar i reiniciar ara?"
                             ),
                             yes_label: "[S] Actualitza i reinicia".to_string(),
                             action: ConfirmAction::ApplyUpgrade,
@@ -302,7 +405,7 @@ impl App {
                     }
                 }
             }
-            self.refresh(false);
+            self.start_bg_refresh(false, false);
         }
     }
 
@@ -344,11 +447,11 @@ impl App {
                     let (ok, msg) = set_gpu_mode_default(next);
                     self.status_ok = ok;
                     self.status_msg = msg;
-                    self.refresh(false);
+                    self.start_bg_refresh(false, false);
                     if ok {
                         self.ask_confirm(
                             " Reiniciar quiosc? ",
-                            "Cal reiniciar tpv-kiosk per aplicar el nou mode gràfic.",
+                            &format!("Cal reiniciar tpv-kiosk per aplicar el nou mode gràfic.\n{SALE_WARNING}"),
                             "[S] Sí, reinicia ara",
                             ConfirmAction::RestartKiosk,
                         );
@@ -359,31 +462,39 @@ impl App {
                     let (ok, msg) = set_cpu_governor(next);
                     self.status_ok = ok;
                     self.status_msg = msg;
-                    self.refresh(false);
+                    self.start_bg_refresh(false, false);
                 }
                 2 => {
                     let next = self.state.nice_cfg == 0;
                     let (ok, msg) = set_kiosk_nice_default(next);
                     self.status_ok = ok;
                     self.status_msg = msg;
-                    self.refresh(false);
-                    if ok {
-                        self.ask_confirm(
-                            " Reiniciar quiosc? ",
-                            "Cal reiniciar tpv-kiosk per aplicar la nova prioritat de CPU.",
-                            "[S] Sí, reinicia ara",
-                            ConfirmAction::RestartKiosk,
-                        );
-                    }
+                    self.start_bg_refresh(false, false);
                 }
-                3 => self.start_task(TaskKind::ClearingCache),
-                4 => self.start_task(TaskKind::RestartingKiosk),
-                5 => {
+                3 => self.ask_confirm(
+                    " Aplicar valors recomanats? ",
+                    &format!("Fixarà --disable-gpu, schedutil, Nice=0 i cua POS-80 activa (reiniciarà el quiosc).\n{SALE_WARNING}"),
+                    "[S] Aplica recomanats",
+                    ConfirmAction::ApplyRecommended,
+                ),
+                4 => self.ask_confirm(
+                    " Netejar cau de Chromium? ",
+                    &format!("Aturarà el quiosc, esborrarà Cache/Code Cache/GPUCache (respectant IndexedDB) i el tornarà a engegar.\n{SALE_WARNING}"),
+                    "[S] Neteja i reinicia",
+                    ConfirmAction::ClearCache,
+                ),
+                5 => self.ask_confirm(
+                    " Reiniciar el quiosc? ",
+                    &format!("Es reiniciarà tpv-kiosk.service.\n{SALE_WARNING}"),
+                    "[S] Sí, reinicia",
+                    ConfirmAction::RestartKiosk,
+                ),
+                6 => {
                     if self.state.kiosk_active {
                         self.ask_confirm(
                             " Aturar el quiosc? ",
-                            "Es tancarà Odoo 20 de la pantalla de la botiga fins que el tornis a iniciar.",
-                            "[S] Sí, atura el quiosc",
+                            &format!("Es tancarà Odoo 20 de la pantalla.\n{SALE_WARNING}"),
+                            "[S] Sí, atura",
                             ConfirmAction::StopKiosk,
                         );
                     } else {
@@ -399,7 +510,12 @@ impl App {
                     "[S] Imprimeix prova",
                     ConfirmAction::PrintTest,
                 ),
-                1 => self.start_task(TaskKind::CancelingJobs),
+                1 => self.ask_confirm(
+                    " Buidar cua d'impressió? ",
+                    &format!("S'eliminaran tots els treballs pendents de POS-80.\n{SALE_WARNING}"),
+                    "[S] Buida cua",
+                    ConfirmAction::CancelJobs,
+                ),
                 2 => self.start_task(TaskKind::TogglePrinter(!self.state.printer_enabled)),
                 3 => self.start_task(TaskKind::ReconfiguringPrinter),
                 4 => self.start_task(TaskKind::RestartingCups),
@@ -413,7 +529,7 @@ impl App {
                         " Contrasenya RDP (usuari: tpv) ",
                         vec![
                             String::new(),
-                            format!("  Usuari:      tpv"),
+                            "  Usuari:      tpv".to_string(),
                             format!("  Contrasenya: {pass}"),
                             String::new(),
                             "  Túnel SSH:   ssh -N -L 3389:127.0.0.1:3389 -p 662 -i ~/.ssh/id_ed25519.3 crashbit@tpv-calantonia".to_string(),
@@ -441,45 +557,51 @@ impl App {
                 0 => self.start_task(TaskKind::CheckingUpdates),
                 1 => self.ask_confirm(
                     " Aplicar actualització bootc? ",
-                    "Descarregarà l'última imatge de ghcr.io i reiniciarà la Pi automàticament.",
+                    &format!("Descarregarà l'última imatge i reiniciarà la Pi automàticament.\n{SALE_WARNING}"),
                     "[S] Actualitza i reinicia",
                     ConfirmAction::ApplyUpgrade,
                 ),
                 2 => self.ask_confirm(
                     " Tornar a la versió anterior (rollback)? ",
-                    "Reiniciarà la Pi amb la imatge anterior desada per bootc.",
+                    &format!("Reiniciarà la Pi amb la imatge anterior desada per bootc.\n{SALE_WARNING}"),
                     "[S] Fes rollback i reinicia",
                     ConfirmAction::RollbackBootc,
                 ),
-                3 => self.open_viewer(
-                    " Logs · Quiosc (tpv-kiosk) ",
+                3 => self.start_task(TaskKind::GeneratingReport),
+                4 => self.open_viewer(
+                    " Logs · Quiosc (journalctl _UID=tpv) ",
                     fetch_logs_by_filter(LogFilter::Kiosk),
                     true,
                 ),
-                4 => self.open_viewer(
+                5 => self.open_viewer(
                     " Logs · Control de salut (greenboot) ",
                     fetch_logs_by_filter(LogFilter::Greenboot),
                     true,
                 ),
-                5 => self.open_viewer(
+                6 => self.open_viewer(
                     " Logs · Impressora (CUPS / POS-80) ",
                     fetch_logs_by_filter(LogFilter::Printer),
                     true,
                 ),
-                6 => self.open_viewer(
-                    " Logs · Errors del sistema (arrencada actual) ",
+                7 => self.open_viewer(
+                    " Logs · Errors del sistema ",
                     fetch_logs_by_filter(LogFilter::Errors),
                     true,
                 ),
-                7 => self.ask_confirm(
+                8 => self.open_viewer(
+                    " Logs · Accions tpv-ctl ",
+                    fetch_logs_by_filter(LogFilter::Actions),
+                    true,
+                ),
+                9 => self.ask_confirm(
                     " Reiniciar la Raspberry Pi? ",
-                    "Es reiniciarà tot el sistema. Trigara uns 40 segons a tornar.",
+                    &format!("Es reiniciarà tot el sistema.\n{SALE_WARNING}"),
                     "[S] Reinicia la Pi",
                     ConfirmAction::RebootPi,
                 ),
-                8 => self.ask_confirm(
+                10 => self.ask_confirm(
                     " Apagar la Raspberry Pi? ",
-                    "S'apagarà del tot. Caldrà desendollar i tornar a endollar per engegar-la.",
+                    &format!("S'apagarà del tot la Raspberry Pi.\n{SALE_WARNING}"),
                     "[S] Apaga la Pi",
                     ConfirmAction::PoweroffPi,
                 ),
@@ -490,9 +612,12 @@ impl App {
 
     fn execute_confirm(&mut self, action: ConfirmAction) {
         match action {
+            ConfirmAction::ApplyRecommended => self.start_task(TaskKind::ApplyingRecommended),
             ConfirmAction::RestartKiosk => self.start_task(TaskKind::RestartingKiosk),
+            ConfirmAction::ClearCache => self.start_task(TaskKind::ClearingCache),
             ConfirmAction::StopKiosk => self.start_task(TaskKind::ToggleKiosk(false)),
             ConfirmAction::PrintTest => self.start_task(TaskKind::PrintingTest),
+            ConfirmAction::CancelJobs => self.start_task(TaskKind::CancelingJobs),
             ConfirmAction::RegenRdp => {
                 let (ok, msg) = regenerate_rdp_password();
                 self.status_ok = ok;
@@ -504,6 +629,14 @@ impl App {
             ConfirmAction::PoweroffPi => self.start_task(TaskKind::PoweringOff),
         }
     }
+}
+
+fn get_control_state_fast_init() -> ControlState {
+    let cache = CachedExpensive {
+        fw_zones: Some(("Prem [3] o [F5] per llegir".to_string(), "Prem [3] o [F5] per llegir".to_string())),
+        ..Default::default()
+    };
+    get_control_state_with_cached(&cache)
 }
 
 pub fn run_tui() -> i32 {
@@ -548,11 +681,15 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
 
     loop {
         app.poll_task();
+        app.poll_bg_refresh();
+
         if app.running_task.is_none()
             && app.modal.is_none()
-            && app.last_refresh.elapsed() >= Duration::from_secs(3)
+            && app.last_refresh.elapsed() >= Duration::from_secs(5)
         {
-            app.refresh(false);
+            let need_fw = app.current_tab() == TabKind::Network
+                && app.last_fw_refresh.elapsed() >= Duration::from_secs(300);
+            app.start_bg_refresh(false, need_fw);
         }
         app.spinner_idx = (app.spinner_idx + 1) % SPINNER_FRAMES.len();
 
@@ -604,6 +741,7 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
                     continue;
                 }
 
+                let prev_tab = app.tab;
                 match key.code {
                     KeyCode::Char('q' | 'Q') | KeyCode::Esc => break,
                     KeyCode::Tab | KeyCode::Right => app.tab = (app.tab + 1) % 4,
@@ -626,18 +764,31 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
                         }
                     }
                     KeyCode::Enter | KeyCode::Char(' ') => app.activate_selected(),
-                    KeyCode::Char('r' | 'R') => app.start_task(TaskKind::RestartingKiosk),
+                    KeyCode::Char('r' | 'R') => app.ask_confirm(
+                        " Reiniciar el quiosc? ",
+                        &format!("Es reiniciarà tpv-kiosk.service.\n{SALE_WARNING}"),
+                        "[S] Sí, reinicia",
+                        ConfirmAction::RestartKiosk,
+                    ),
                     KeyCode::Char('l' | 'L') => app.open_viewer(
-                        " Logs · Quiosc (tpv-kiosk) ",
+                        " Logs · Quiosc (journalctl _UID=tpv) ",
                         fetch_logs_by_filter(LogFilter::Kiosk),
                         true,
                     ),
                     KeyCode::F(5) => {
-                        app.refresh(true);
+                        app.start_bg_refresh(true, true);
                         app.status_ok = true;
-                        app.status_msg = "Estat complet refrescat en temps real.".to_string();
+                        app.status_msg = "Refrescant tot en segon pla...".to_string();
                     }
                     _ => {}
+                }
+
+                if app.tab != prev_tab && app.current_tab() == TabKind::Network {
+                    if app.last_fw_refresh.elapsed() >= Duration::from_secs(300)
+                        || app.state.fw_public.starts_with("Prem")
+                    {
+                        app.start_bg_refresh(false, true);
+                    }
                 }
             }
         }
@@ -651,10 +802,10 @@ fn draw_ui(f: &mut ratatui::Frame, app: &App) {
         .direction(Direction::Vertical)
         .margin(1)
         .constraints([
-            Constraint::Length(5), // Capçalera resum
+            Constraint::Length(6), // Capçalera + Semàfor "Puc obrir la caixa?"
             Constraint::Length(3), // Pestanyes
-            Constraint::Min(10),   // Cos 2 columnes (Accions + En directe)
-            Constraint::Length(4), // Detall de l'opció seleccionada
+            Constraint::Min(10),   // Cos 2 columnes
+            Constraint::Length(4), // Detall
             Constraint::Length(4), // Estat i dreceres
         ])
         .split(area);
@@ -690,18 +841,16 @@ fn draw_ui(f: &mut ratatui::Frame, app: &App) {
 }
 
 fn draw_header(f: &mut ratatui::Frame, area: Rect, app: &App) {
-    let all_ok = app.state.kiosk_active && app.state.cups_active;
-    let badge = if all_ok {
-        Span::styled(
-            " ● OPERATIU ",
-            Style::default().fg(Color::Black).bg(Color::Green).add_modifier(Modifier::BOLD),
-        )
-    } else {
-        Span::styled(
-            " ▲ REVISAR SERVEIS ",
-            Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD),
-        )
+    let (caixa_badge, caixa_msg, caixa_col) = match app.caixa_status() {
+        CaixaStatus::Green(m) => (" ● CAIXA LLESTA ", m, Color::Green),
+        CaixaStatus::Yellow(m) => (" ▲ ATENCIÓ ", m, Color::Yellow),
+        CaixaStatus::Red(m) => (" ✖ NO OPERATIVA ", m, Color::Red),
     };
+
+    let badge = Span::styled(
+        caixa_badge,
+        Style::default().fg(Color::Black).bg(caixa_col).add_modifier(Modifier::BOLD),
+    );
 
     let temp_span = match app.metrics.cpu_temp_c {
         Some(t) => {
@@ -724,6 +873,11 @@ fn draw_header(f: &mut ratatui::Frame, area: Rect, app: &App) {
         .unwrap_or_else(|| "N/A".to_string());
 
     let line1 = Line::from(vec![
+        Span::styled(" Puc obrir la caixa? ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+        Span::styled(caixa_msg, Style::default().fg(caixa_col)),
+    ]);
+
+    let line2 = Line::from(vec![
         Span::styled(" Host: ", Style::default().fg(Color::DarkGray)),
         Span::styled(&app.metrics.hostname, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
         Span::raw("   "),
@@ -743,13 +897,18 @@ fn draw_header(f: &mut ratatui::Frame, area: Rect, app: &App) {
         Span::styled(&app.metrics.uptime_str, Style::default().fg(Color::White)),
     ]);
 
-    let line2 = Line::from(vec![
-        Span::styled(" Quiosc: ", Style::default().fg(Color::DarkGray)),
-        if app.state.kiosk_active {
-            Span::styled("ACTIU", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))
-        } else {
-            Span::styled("ATURAT", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD))
-        },
+    let age_warn = match app.metrics.bootc_age_days {
+        Some(d) if d > 14 => Span::styled(format!(" ⚠ ({d}d > 14d)"), Style::default().fg(Color::Yellow)),
+        Some(d) => Span::styled(format!(" ({d}d)"), Style::default().fg(Color::DarkGray)),
+        None => Span::raw(""),
+    };
+
+    let line3 = Line::from(vec![
+        Span::styled(" Odoo: ", Style::default().fg(Color::DarkGray)),
+        Span::styled(
+            &app.state.odoo_https_status,
+            Style::default().fg(if app.state.odoo_https_ok { Color::Green } else { Color::Red }),
+        ),
         Span::raw("  │  "),
         Span::styled("POS-80: ", Style::default().fg(Color::DarkGray)),
         Span::styled(
@@ -761,30 +920,21 @@ fn draw_header(f: &mut ratatui::Frame, area: Rect, app: &App) {
             }),
         ),
         Span::raw("  │  "),
-        Span::styled("NTP: ", Style::default().fg(Color::DarkGray)),
-        if app.state.ntp_synced {
-            Span::styled("OK", Style::default().fg(Color::Green))
-        } else {
-            Span::styled("Sense hora", Style::default().fg(Color::Yellow))
-        },
-        Span::raw("  │  "),
-        Span::styled("Tailscale: ", Style::default().fg(Color::DarkGray)),
-        match &app.state.tailscale_ip {
-            Some(ip) => Span::styled(ip.clone(), Style::default().fg(Color::Green)),
-            None => Span::styled("Desconnectat", Style::default().fg(Color::Yellow)),
-        },
+        Span::styled("Imatge: ", Style::default().fg(Color::DarkGray)),
+        Span::styled(&app.metrics.bootc_version, Style::default().fg(Color::Gray)),
+        age_warn,
     ]);
 
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Cyan))
+        .border_style(Style::default().fg(caixa_col))
         .title(Line::from(vec![
             Span::styled(" TPV Ca l'Antònia · Centre de Control ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
             badge,
             Span::raw(" "),
         ]));
 
-    let para = Paragraph::new(vec![line1, line2]).block(block);
+    let para = Paragraph::new(vec![line1, line2, line3]).block(block);
     f.render_widget(para, area);
 }
 
@@ -865,10 +1015,16 @@ fn draw_menu(f: &mut ratatui::Frame, area: Rect, app: &App) {
                 None
             };
 
+            let rec_badge = if active_task == Some(TaskKind::ApplyingRecommended) {
+                Span::styled(format!("[ {spin} APLICANT ]"), Style::default().fg(Color::Yellow))
+            } else {
+                Span::styled("[ APLICA TOT ]", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))
+            };
+
             let cache_badge = if active_task == Some(TaskKind::ClearingCache) {
                 Span::styled(format!("[ {spin} NETEJANT ]"), Style::default().fg(Color::Yellow))
             } else {
-                Span::styled("[ NETEJA I REINICIA ]", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
+                Span::styled("[ NETEJA CAU ]", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
             };
 
             let restart_badge = if active_task == Some(TaskKind::RestartingKiosk) {
@@ -886,8 +1042,9 @@ fn draw_menu(f: &mut ratatui::Frame, area: Rect, app: &App) {
             vec![
                 row_item("Mode gràfic Chromium", gpu_badge, gpu_extra),
                 row_item("Governador CPU (performance)", gov_badge, None),
-                row_item("Prioritat Quiosc (Nice=-5)", nice_badge, nice_extra),
-                row_item("Memòria cau Chromium", cache_badge, None),
+                row_item("Prioritat Chromium (user@tpv)", nice_badge, nice_extra),
+                row_item("Valors recomanats", rec_badge, None),
+                row_item("Netejar cau de Chromium", cache_badge, None),
                 row_item("Reiniciar Quiosc", restart_badge, None),
                 row_item("Estat servei Quiosc", toggle_badge, None),
             ]
@@ -944,11 +1101,11 @@ fn draw_menu(f: &mut ratatui::Frame, area: Rect, app: &App) {
         ],
         TabKind::Network => vec![
             row_item(
-                "Provar latència Odoo/Inventari",
+                "Provar Odoo/Inventari HTTPS",
                 if active_task == Some(TaskKind::TestingNetwork) {
                     Span::styled(format!("[ {spin} PROVANT... ]"), Style::default().fg(Color::Yellow))
                 } else {
-                    Span::styled("[ PROVA XARXA ]", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
+                    Span::styled("[ PROVA HTTPS ]", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
                 },
                 None,
             ),
@@ -1004,10 +1161,20 @@ fn draw_menu(f: &mut ratatui::Frame, area: Rect, app: &App) {
                 ),
                 None,
             ),
-            row_item("Logs · Quiosc (tpv-kiosk)", Span::styled("[ OBRE LOGS ]", Style::default().fg(Color::Cyan)), None),
+            row_item(
+                "Generar informe de suport",
+                if active_task == Some(TaskKind::GeneratingReport) {
+                    Span::styled(format!("[ {spin} GENERANT ]"), Style::default().fg(Color::Yellow))
+                } else {
+                    Span::styled("[ EXPORTA (0600) ]", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
+                },
+                None,
+            ),
+            row_item("Logs · Quiosc (_UID=tpv)", Span::styled("[ OBRE LOGS ]", Style::default().fg(Color::Cyan)), None),
             row_item("Logs · Control de salut", Span::styled("[ OBRE LOGS ]", Style::default().fg(Color::Cyan)), None),
             row_item("Logs · Impressora (CUPS)", Span::styled("[ OBRE LOGS ]", Style::default().fg(Color::Cyan)), None),
             row_item("Logs · Errors del sistema", Span::styled("[ OBRE LOGS ]", Style::default().fg(Color::Yellow)), None),
+            row_item("Logs · Accions tpv-ctl", Span::styled("[ AUDITORIA ]", Style::default().fg(Color::Green)), None),
             row_item("Reiniciar Raspberry Pi", Span::styled("[ REBOOT ]", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)), None),
             row_item("Apagar Raspberry Pi", Span::styled("[ POWEROFF ]", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)), None),
         ],
@@ -1041,14 +1208,16 @@ fn kv_line(k: &str, v: String, col: Color) -> Line<'static> {
 }
 
 fn draw_live_panel(f: &mut ratatui::Frame, area: Rect, app: &App) {
+    let kc: &KernelCounters = &app.metrics.kernel_counters;
     let lines: Vec<Line> = match app.current_tab() {
         TabKind::Kiosk => vec![
             kv_line("Servei:", if app.state.kiosk_active { "ACTIU".into() } else { "ATURAT".into() }, if app.state.kiosk_active { Color::Green } else { Color::Red }),
+            kv_line("Chromium viu:", if app.state.chromium_alive { "Sí".into() } else { "No".into() }, if app.state.chromium_alive { Color::Green } else { Color::Red }),
             kv_line("PID / Reinicis:", format!("{} / NRestarts={}", app.state.kiosk_pid.map(|p| p.to_string()).unwrap_or_else(|| "-".into()), app.state.kiosk_restarts), Color::White),
             kv_line("GPU configurada:", gpu_label(&app.state.gpu_mode_cfg).into(), Color::Cyan),
             kv_line("GPU en directe:", gpu_label(&app.state.gpu_mode_live).into(), if app.state.gpu_mode_live == "fallback_cpu" { Color::Red } else { Color::Green }),
             kv_line("Governador:", app.state.governor_live.clone(), Color::White),
-            kv_line("Nice en directe:", app.state.nice_live.map(|n| n.to_string()).unwrap_or_else(|| "aturat".into()), Color::White),
+            kv_line("Nice Chromium:", app.state.nice_live.map(|n| n.to_string()).unwrap_or_else(|| "aturat".into()), Color::White),
             kv_line("URL principal:", app.state.kiosk_url.clone(), Color::Gray),
             kv_line("URLs extra:", app.state.kiosk_extra_urls.clone(), Color::DarkGray),
         ],
@@ -1066,6 +1235,7 @@ fn draw_live_panel(f: &mut ratatui::Frame, area: Rect, app: &App) {
             v
         }
         TabKind::Network => vec![
+            kv_line("Odoo HTTPS:", app.state.odoo_https_status.clone(), if app.state.odoo_https_ok { Color::Green } else { Color::Red }),
             kv_line("Ethernet end0:", app.state.eth_info.clone(), Color::White),
             kv_line("Tailscale IP:", app.state.tailscale_ip.clone().unwrap_or_else(|| "Desconnectat".into()), if app.state.tailscale_ip.is_some() { Color::Green } else { Color::Yellow }),
             kv_line("SSH (:662):", if app.state.ssh_listening { "Escoltant".into() } else { "Inactiu".into() }, if app.state.ssh_listening { Color::Green } else { Color::Red }),
@@ -1077,12 +1247,23 @@ fn draw_live_panel(f: &mut ratatui::Frame, area: Rect, app: &App) {
         TabKind::System => vec![
             kv_line("Imatge bootc:", app.metrics.bootc_version.clone(), Color::Cyan),
             kv_line("Rollback:", app.metrics.bootc_rollback.clone(), Color::White),
-            kv_line("Disc arrel (/):", app.metrics.disk_root.clone(), Color::White),
+            kv_line("Disc /var:", app.metrics.disk_var.clone(), if app.metrics.disk_var_pct >= 85 { Color::Yellow } else { Color::White }),
             kv_line("Disc /boot:", app.metrics.disk_boot.clone(), Color::White),
             kv_line("SSD SMART:", app.metrics.ssd_health.clone(), if app.metrics.ssd_health.starts_with("SA") { Color::Green } else { Color::Gray }),
             kv_line("Detall SSD:", app.metrics.ssd_detail.clone(), Color::DarkGray),
-            kv_line("Càrrega (1/5/15):", app.metrics.load_avg.clone(), Color::White),
-            kv_line("Watchdog:", if app.state.watchdog_active { "Actiu (14s)".into() } else { "Inactiu".into() }, if app.state.watchdog_active { Color::Green } else { Color::DarkGray }),
+            kv_line(
+                "Incidències nucli:",
+                format!(
+                    "I/O:{} UV:{} V3D:{} OOM:{} Brutes:{}",
+                    kc.io_errors, kc.under_voltage, kc.v3d_resets, kc.oom_kills, kc.unclean_boots
+                ),
+                if kc.io_errors + kc.under_voltage + kc.v3d_resets + kc.oom_kills > 0 {
+                    Color::Yellow
+                } else {
+                    Color::Green
+                },
+            ),
+            kv_line("Càrrega / WDT:", format!("{} | {}", app.metrics.load_avg, if app.state.watchdog_active { "Watchdog 14s" } else { "WDT inactiu" }), Color::White),
         ],
     };
 
@@ -1099,29 +1280,31 @@ fn draw_detail(f: &mut ratatui::Frame, area: Rect, app: &App) {
     let idx = app.current_idx();
     let text = match (app.current_tab(), idx) {
         (TabKind::Kiosk, 0) => "Canvia entre CPU (--disable-gpu, recomanat), Vulkan (experimental) i OpenGL.\nLa verificació en directe llegeix el procés fill --type=gpu-process.",
-        (TabKind::Kiosk, 1) => "Fixa tots els nuclis de la RPi 4 a freqüència màxima (performance) o dinàmica (schedutil).\nS'aplica a l'instant i es desa per a futures arrencades.",
-        (TabKind::Kiosk, 2) => "Assigna prioritat de CPU (-5) al quiosc i Chromium respecte a altres tasques en segon pla.",
-        (TabKind::Kiosk, 3) => "Esborra Cache, Code Cache i GPUCache de Chromium i reinicia el quiosc (útil després d'actualitzar Odoo).",
-        (TabKind::Kiosk, 4) => "Reinicia tpv-kiosk.service. Espera ~15 segons després per verificar el mode GPU en directe.",
+        (TabKind::Kiosk, 1) => "Fixa tots els nuclis de la RPi 4 a freqüència màxima (performance) o dinàmica (schedutil).",
+        (TabKind::Kiosk, 2) => "Configura Nice=-5 o 0 a user@<uid>.service.d i llegeix el Nice real del procés Chromium.",
+        (TabKind::Kiosk, 3) => "Restaura d'un sol cop els valors recomanats: --disable-gpu, schedutil, Nice=0 i cua POS-80 activa.",
+        (TabKind::Kiosk, 4) => "Atura el quiosc, esborra NOMÉS Cache, Code Cache i GPUCache (sense tocar IndexedDB/vendes) i el reengega.",
+        (TabKind::Kiosk, 5) => "Reinicia tpv-kiosk.service amb confirmació prèvia. Espera ~15 s per verificar la GPU en directe.",
         (TabKind::Kiosk, _) => "Atura o torna a engegar el quiosc gràfic Odoo 20 a la pantalla de la botiga.",
 
-        (TabKind::Printer, 0) => "Envia un tiquet curt de prova directe via CUPS (lp -d POS-80) per validar impressió i tall sense crear vendes a Odoo.",
-        (TabKind::Printer, 1) => "Elimina tots els treballs pendents de la cua POS-80 (cancel -a POS-80) si algun tiquet s'ha quedat encallat.",
-        (TabKind::Printer, 2) => "Pausa o reprèn la cua CUPS de la POS-80 sense perdre connexió.",
+        (TabKind::Printer, 0) => "Envia un tiquet curt de prova directe via CUPS (lp -d POS-80) sense crear vendes a Odoo.",
+        (TabKind::Printer, 1) => "Elimina tots els treballs pendents de la cua POS-80 (cancel -a POS-80) amb confirmació prèvia.",
+        (TabKind::Printer, 2) => "Pausa o reprèn la cua CUPS de la POS-80.",
         (TabKind::Printer, 3) => "Torna a detectar la impressora USB i reconfigura la cua POS-80 amb el PPD de Zijiang/Xprinter.",
         (TabKind::Printer, _) => "Reinicia el dimoni d'impressió cups.service.",
 
-        (TabKind::Network, 0) => "Comprova resolució DNS i temps de connexió TCP (:443) cap a erp.calantonia.cat i inventari.tailecf82c.ts.net.",
+        (TabKind::Network, 0) => "Comprova petició HTTPS real cap a erp.calantonia.cat i inventari.tailecf82c.ts.net.",
         (TabKind::Network, 1) => "Executa chronyc makestep per corregir el rellotge del sistema immediatament.",
         (TabKind::Network, 2) => "Llegeix i mostra per pantalla la contrasenya aleatòria d'RDP generada per a l'usuari tpv.",
-        (TabKind::Network, 3) => "Genera una nova contrasenya aleatòria d'RDP a rdp-pass.txt (requereix reiniciar el quiosc).",
+        (TabKind::Network, 3) => "Genera una nova contrasenya aleatòria d'RDP a rdp-pass.txt (0600).",
         (TabKind::Network, _) => "Mostra la llista de nodes i l'estat complet de Tailscale (tailscale status).",
 
         (TabKind::System, 0) => "Consulta ghcr.io/crashbit666/fedora-iot-rpi4 per saber si hi ha una imatge nova (no modifica el sistema).",
-        (TabKind::System, 1) => "Executa sudo bootc upgrade --apply: descarrega la nova imatge i reinicia la Pi automàticament.",
-        (TabKind::System, 2) => "Executa bootc rollback --apply per tornar a la versió anterior del sistema si alguna cosa falla.",
-        (TabKind::System, 3..=6) => "Obre el visor de registres recents (journalctl) per diagnosticar incidències sense sortir de tpv-ctl.",
-        (TabKind::System, 7) => "Reinicia netament tota la Raspberry Pi (systemctl reboot).",
+        (TabKind::System, 1) => "Executa bootc upgrade --apply: descarrega la nova imatge i reinicia la Pi automàticament.",
+        (TabKind::System, 2) => "Executa bootc rollback --apply per tornar a la versió anterior del sistema.",
+        (TabKind::System, 3) => "Exporta un informe complet a /var/tmp/tpv-suport-*.txt (0600), sense contrasenyes ni /etc/kiosk.env cru.",
+        (TabKind::System, 4..=8) => "Obre el visor de registres recents (journalctl) o l'auditoria d'accions de tpv-ctl.",
+        (TabKind::System, 9) => "Reinicia netament tota la Raspberry Pi (systemctl reboot).",
         (TabKind::System, _) => "Apaga netament el sistema (systemctl poweroff) abans de tallar el corrent.",
     };
 
@@ -1190,8 +1373,8 @@ fn draw_confirm_modal(
     yes_label: &str,
     no_label: &str,
 ) {
-    let w = area.width.min(68).max(40);
-    let h = 7u16;
+    let w = area.width.min(72).max(42);
+    let h = 8u16;
     let popup = Rect {
         x: area.x + area.width.saturating_sub(w) / 2,
         y: area.y + area.height.saturating_sub(h) / 2,

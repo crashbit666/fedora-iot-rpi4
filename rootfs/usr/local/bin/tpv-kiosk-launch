@@ -66,8 +66,9 @@ if command -v grdctl >/dev/null 2>&1 && [ -f "$RDP_CERT" ]; then
     timeout 5 grdctl rdp enable >/dev/null 2>&1 || true
 fi
 
-# La RPi 4 no té RTC: espera com a màxim 30s que NTP sincronitzi l'hora abans de comprovar Tailscale/Odoo
-for _ in $(seq 1 30); do
+# La RPi 4 no té RTC: espera com a màxim 30s reals que NTP sincronitzi l'hora abans de comprovar Tailscale/Odoo
+NTP_DEADLINE=$(( $(date +%s) + 30 ))
+while [ "$(date +%s)" -lt "$NTP_DEADLINE" ]; do
     if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)" = "yes" ]; then
         break
     fi
@@ -121,11 +122,11 @@ if [ -n "$EXTRA_FLAGS" ]; then
     read -r -a FLAG_ARGS <<< "$EXTRA_FLAGS"
 fi
 
-# Extreu el hostname de la URL per esperar que hi hagi DNS/xarxa abans d'obrir Chromium
+# Extreu el hostname de la URL per esperar com a màxim 30s reals que hi hagi DNS/xarxa abans d'obrir Chromium
 HOST="$(printf '%s' "$URL" | sed -E 's|^https?://([^/:]+).*|\1|')"
-
-for _ in $(seq 1 30); do
-    if getent hosts "$HOST" >/dev/null 2>&1; then
+DNS_DEADLINE=$(( $(date +%s) + 30 ))
+while [ "$(date +%s)" -lt "$DNS_DEADLINE" ]; do
+    if timeout 3 getent hosts "$HOST" >/dev/null 2>&1; then
         break
     fi
     sleep 1

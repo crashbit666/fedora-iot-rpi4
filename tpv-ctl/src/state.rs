@@ -2,12 +2,22 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const KIOSK_ENV_PATH: &str = "/etc/kiosk.env";
-pub const KIOSK_NICE_DROPIN: &str = "/etc/systemd/system/tpv-kiosk.service.d/nice.conf";
 pub const CPUFREQ_SERVICE: &str = "/etc/systemd/system/tpv-cpufreq.service";
 pub const WATCHDOG_CONF: &str = "/etc/systemd/system.conf.d/10-watchdog.conf";
 pub const RDP_PASS_FILE: &str = "/var/lib/tpv/.local/share/gnome-remote-desktop/rdp-pass.txt";
+pub const CHROMIUM_PROFILE_DEFAULT: &str = "/var/lib/tpv/chromium-profile/Default";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct KernelCounters {
+    pub io_errors: u32,
+    pub under_voltage: u32,
+    pub v3d_resets: u32,
+    pub oom_kills: u32,
+    pub unclean_boots: u32,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SystemMetrics {
@@ -18,12 +28,15 @@ pub struct SystemMetrics {
     pub cpu_freq_mhz: Option<u64>,
     pub uptime_str: String,
     pub load_avg: String,
-    pub disk_root: String,
+    pub disk_var: String,
+    pub disk_var_pct: u8,
     pub disk_boot: String,
     pub bootc_version: String,
+    pub bootc_age_days: Option<i64>,
     pub bootc_rollback: String,
     pub ssd_health: String,
     pub ssd_detail: String,
+    pub kernel_counters: KernelCounters,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -39,6 +52,9 @@ pub struct ControlState {
     pub kiosk_active: bool,
     pub kiosk_restarts: String,
     pub kiosk_pid: Option<u32>,
+    pub chromium_alive: bool,
+    pub odoo_https_ok: bool,
+    pub odoo_https_status: String,
     pub cups_active: bool,
     pub printer_usb_connected: bool,
     pub printer_usb_name: String,
@@ -70,6 +86,27 @@ pub fn run_cmd(prog: &str, args: &[&str]) -> (i32, String) {
         }
         Err(_) => (1, String::new()),
     }
+}
+
+pub fn get_tpv_uid() -> u32 {
+    if let Ok(passwd) = fs::read_to_string("/etc/passwd") {
+        for line in passwd.lines() {
+            let mut parts = line.split(':');
+            if parts.next() == Some("tpv") {
+                if let Some(uid_str) = parts.nth(1) {
+                    if let Ok(uid) = uid_str.parse::<u32>() {
+                        return uid;
+                    }
+                }
+            }
+        }
+    }
+    973
+}
+
+pub fn get_user_nice_dropin_path() -> PathBuf {
+    let uid = get_tpv_uid();
+    PathBuf::from(format!("/etc/systemd/system/user@{uid}.service.d/nice.conf"))
 }
 
 pub fn read_kiosk_env(path: &Path) -> Vec<(String, String)> {
@@ -148,14 +185,14 @@ pub fn gpu_label(mode: &str) -> &'static str {
     }
 }
 
-fn find_chromium_cmdline(want_gpu_process: bool) -> Option<String> {
+fn find_chromium_proc(want_gpu_process: bool) -> Option<(u32, String)> {
     let entries = fs::read_dir("/proc").ok()?;
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if !name_str.chars().all(|c| c.is_ascii_digit()) {
+        let Ok(pid) = name_str.parse::<u32>() else {
             continue;
-        }
+        };
         let cmdline_path = entry.path().join("cmdline");
         if let Ok(bytes) = fs::read(cmdline_path) {
             if bytes.is_empty() {
@@ -171,22 +208,30 @@ fn find_chromium_cmdline(want_gpu_process: bool) -> Option<String> {
             }
             if want_gpu_process {
                 if text.contains("--type=gpu-process") {
-                    return Some(text);
+                    return Some((pid, text));
                 }
             } else if !text.contains("--type=") {
-                return Some(text);
+                return Some((pid, text));
             }
         }
     }
     None
 }
 
-pub fn get_live_chromium_cmdline() -> Option<String> {
-    find_chromium_cmdline(false)
+pub fn get_live_chromium_main() -> Option<(u32, String)> {
+    find_chromium_proc(false)
 }
 
 pub fn get_live_chromium_gpu_cmdline() -> Option<String> {
-    find_chromium_cmdline(true)
+    find_chromium_proc(true).map(|(_, cmd)| cmd)
+}
+
+pub fn get_proc_nice(pid: u32) -> Option<i32> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rparen = stat.rfind(')')?;
+    let after = stat.get(rparen + 2..)?;
+    // Field 19 in /proc/[pid]/stat is nice; after ") ", state is field 3 (index 0), so nice is index 16.
+    after.split_whitespace().nth(16)?.parse::<i32>().ok()
 }
 
 pub fn get_live_governor() -> String {
@@ -229,22 +274,13 @@ pub fn get_configured_nice(path: &Path) -> i32 {
     0
 }
 
-pub fn get_kiosk_service_info() -> (Option<u32>, Option<i32>, String) {
+pub fn get_kiosk_service_info() -> (Option<u32>, String) {
     let (rc, pid_out) = run_cmd("systemctl", &["show", "-p", "MainPID", "--value", "tpv-kiosk.service"]);
     let pid = if rc == 0 {
         pid_out.trim().parse::<u32>().ok().filter(|&p| p > 0)
     } else {
         None
     };
-
-    let nice = pid.and_then(|p| {
-        let (rc2, nice_out) = run_cmd("ps", &["-o", "ni=", "-p", &p.to_string()]);
-        if rc2 == 0 {
-            nice_out.trim().parse::<i32>().ok()
-        } else {
-            None
-        }
-    });
 
     let (rc_r, res_out) = run_cmd("systemctl", &["show", "-p", "NRestarts", "--value", "tpv-kiosk.service"]);
     let restarts = if rc_r == 0 && !res_out.is_empty() {
@@ -253,7 +289,7 @@ pub fn get_kiosk_service_info() -> (Option<u32>, Option<i32>, String) {
         "0".to_string()
     };
 
-    (pid, nice, restarts)
+    (pid, restarts)
 }
 
 pub fn detect_usb_printer() -> (bool, String) {
@@ -325,7 +361,7 @@ pub fn get_ssd_health() -> (String, String) {
     let ok = val["smart_status"]["passed"].as_bool().unwrap_or(false);
 
     let mut summary_parts = vec![if ok { "SA".to_string() } else { "ERROR!".to_string() }];
-    let mut detail_parts = vec![format!("{dev}")];
+    let mut detail_parts = vec![dev];
 
     if let Some(nvme) = val.get("nvme_smart_health_information_log") {
         if let Some(wear) = nvme.get("percentage_used").and_then(|w| w.as_u64()) {
@@ -352,10 +388,23 @@ pub fn get_ssd_health() -> (String, String) {
     (summary_parts.join(" · "), detail_parts.join(" | "))
 }
 
-pub fn get_bootc_info() -> (String, String) {
+pub fn parse_image_age_days(version_str: &str) -> Option<i64> {
+    let start = version_str.find("20")?;
+    let candidate = &version_str[start..];
+    let iso = candidate.split([')', ' ']).next()?;
+    let (rc, out) = run_cmd("date", &["-u", "-d", iso, "+%s"]);
+    if rc != 0 {
+        return None;
+    }
+    let img_secs = out.trim().parse::<i64>().ok()?;
+    let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+    Some((now_secs - img_secs) / 86400)
+}
+
+pub fn get_bootc_info() -> (String, Option<i64>, String) {
     let (rc, out) = run_cmd("bootc", &["status", "--format=humanreadable"]);
     if rc != 0 {
-        return ("N/A".to_string(), "Cal root per bootc status".to_string());
+        return ("N/A".to_string(), None, "Cal root per bootc status".to_string());
     }
     let mut version = "N/A".to_string();
     let mut has_rollback = false;
@@ -379,25 +428,27 @@ pub fn get_bootc_info() -> (String, String) {
             }
         }
     }
+    let age_days = parse_image_age_days(&version);
     let rollback_str = if has_rollback {
         "Disponible".to_string()
     } else {
         "Cap".to_string()
     };
-    (version, rollback_str)
+    (version, age_days, rollback_str)
 }
 
-fn get_df_summary(mount: &str) -> String {
+fn get_df_summary(mount: &str) -> (String, u8) {
     let (rc, out) = run_cmd("df", &["-h", "--output=used,size,pcent", mount]);
     if rc == 0 {
         if let Some(line) = out.lines().nth(1) {
             let parts: Vec<&str> = line.split_whitespace().collect();
             if parts.len() == 3 {
-                return format!("{}/{} ({})", parts[0], parts[1], parts[2]);
+                let pct = parts[2].trim_end_matches('%').parse::<u8>().unwrap_or(0);
+                return (format!("{}/{} ({})", parts[0], parts[1], parts[2]), pct);
             }
         }
     }
-    "N/A".to_string()
+    ("N/A".to_string(), 0)
 }
 
 fn get_uptime_str() -> String {
@@ -441,7 +492,7 @@ fn get_eth_info() -> String {
     format!("{oper} ({speed}) · {ip}")
 }
 
-fn get_fw_zone_summary(zone: &str) -> String {
+pub fn get_fw_zone_summary(zone: &str) -> String {
     let (rc_s, svcs) = run_cmd("firewall-cmd", &[&format!("--zone={zone}"), "--list-services"]);
     let (rc_p, ports) = run_cmd("firewall-cmd", &[&format!("--zone={zone}"), "--list-ports"]);
     if rc_s != 0 && rc_p != 0 {
@@ -452,11 +503,67 @@ fn get_fw_zone_summary(zone: &str) -> String {
     format!("serveis: [{s}] · ports: [{p}]")
 }
 
-pub fn get_metrics_with_cached(
-    cached_bootc_version: Option<&str>,
-    cached_bootc_rollback: Option<&str>,
-    cached_ssd_health: Option<(&str, &str)>,
-) -> SystemMetrics {
+pub fn check_odoo_https(url: &str) -> (bool, String) {
+    let target = if url.starts_with("http") {
+        url
+    } else {
+        "https://erp.calantonia.cat/pos/ui/1"
+    };
+    let (rc, code) = run_cmd("curl", &["-fsS", "-m", "4", "-o", "/dev/null", "-w", "%{http_code}", target]);
+    if rc == 0 && (code.starts_with('2') || code.starts_with('3')) {
+        (true, format!("HTTPS OK ({code})"))
+    } else if !code.is_empty() && code != "000" {
+        (false, format!("HTTP {code}"))
+    } else {
+        (false, "Sense resposta HTTPS".to_string())
+    }
+}
+
+pub fn get_kernel_counters() -> KernelCounters {
+    let (rc, out) = run_cmd("journalctl", &["_TRANSPORT=kernel", "-n", "4000", "--no-pager", "--output=short"]);
+    let mut c = KernelCounters {
+        io_errors: 0,
+        under_voltage: 0,
+        v3d_resets: 0,
+        oom_kills: 0,
+        unclean_boots: 0,
+    };
+    if rc != 0 {
+        return c;
+    }
+    for line in out.lines() {
+        let low = line.to_ascii_lowercase();
+        if low.contains("i/o error") || low.contains("blk_update_request") {
+            c.io_errors += 1;
+        }
+        if low.contains("under-voltage") || low.contains("undervoltage") {
+            c.under_voltage += 1;
+        }
+        if low.contains("v3d") && low.contains("reset") {
+            c.v3d_resets += 1;
+        }
+        if low.contains("out of memory") || low.contains("oom-killer") {
+            c.oom_kills += 1;
+        }
+        if (low.contains("ext4-fs") && low.contains("recovery")) || low.contains("dirty bit") {
+            c.unclean_boots += 1;
+        }
+    }
+    c
+}
+
+#[derive(Default)]
+pub struct CachedExpensive {
+    pub bootc_version: Option<String>,
+    pub bootc_age_days: Option<Option<i64>>,
+    pub bootc_rollback: Option<String>,
+    pub ssd_health: Option<(String, String)>,
+    pub fw_zones: Option<(String, String)>,
+    pub kernel_counters: Option<KernelCounters>,
+    pub odoo_https: Option<(bool, String)>,
+}
+
+pub fn get_metrics_with_cached(cache: &CachedExpensive) -> SystemMetrics {
     let hostname = fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "localhost".to_string());
@@ -492,15 +599,27 @@ pub fn get_metrics_with_cached(
         .map(|s| s.split_whitespace().take(3).collect::<Vec<_>>().join(" "))
         .unwrap_or_else(|| "N/A".to_string());
 
-    let (bootc_version, bootc_rollback) = match (cached_bootc_version, cached_bootc_rollback) {
-        (Some(v), Some(r)) => (v.to_string(), r.to_string()),
+    let (bootc_version, bootc_age_days, bootc_rollback) = match (
+        &cache.bootc_version,
+        &cache.bootc_age_days,
+        &cache.bootc_rollback,
+    ) {
+        (Some(v), Some(a), Some(r)) => (v.clone(), *a, r.clone()),
         _ => get_bootc_info(),
     };
 
-    let (ssd_health, ssd_detail) = match cached_ssd_health {
-        Some((h, d)) => (h.to_string(), d.to_string()),
+    let (ssd_health, ssd_detail) = match &cache.ssd_health {
+        Some((h, d)) => (h.clone(), d.clone()),
         None => get_ssd_health(),
     };
+
+    let kernel_counters = match &cache.kernel_counters {
+        Some(k) => k.clone(),
+        None => get_kernel_counters(),
+    };
+
+    let (disk_var, disk_var_pct) = get_df_summary("/var");
+    let (disk_boot, _) = get_df_summary("/boot");
 
     SystemMetrics {
         hostname,
@@ -510,29 +629,33 @@ pub fn get_metrics_with_cached(
         cpu_freq_mhz,
         uptime_str: get_uptime_str(),
         load_avg,
-        disk_root: get_df_summary("/"),
-        disk_boot: get_df_summary("/boot"),
+        disk_var,
+        disk_var_pct,
+        disk_boot,
         bootc_version,
+        bootc_age_days,
         bootc_rollback,
         ssd_health,
         ssd_detail,
+        kernel_counters,
     }
 }
 
 pub fn get_metrics() -> SystemMetrics {
-    get_metrics_with_cached(None, None, None)
+    get_metrics_with_cached(&CachedExpensive::default())
 }
 
-pub fn get_control_state() -> ControlState {
+pub fn get_control_state_with_cached(cache: &CachedExpensive) -> ControlState {
     let env = read_kiosk_env(Path::new(KIOSK_ENV_PATH));
     let flags = get_env_value(&env, "KIOSK_CHROMIUM_FLAGS").unwrap_or_else(|| "--disable-gpu".to_string());
-    let kiosk_url = get_env_value(&env, "KIOSK_URL").unwrap_or_else(|| "N/A".to_string());
+    let kiosk_url = get_env_value(&env, "KIOSK_URL").unwrap_or_else(|| "https://erp.calantonia.cat/pos/ui/1".to_string());
     let kiosk_extra_urls = get_env_value(&env, "KIOSK_EXTRA_URLS").unwrap_or_else(|| "-".to_string());
     let gpu_mode_cfg = classify_chromium_flags(&flags);
 
-    let main_running = get_live_chromium_cmdline().is_some();
+    let main_proc = get_live_chromium_main();
+    let chromium_alive = main_proc.is_some();
     let gpu_cmdline = get_live_chromium_gpu_cmdline();
-    let gpu_mode_live = classify_gpu_process_cmdline(&gpu_mode_cfg, gpu_cmdline.as_deref(), main_running);
+    let gpu_mode_live = classify_gpu_process_cmdline(&gpu_mode_cfg, gpu_cmdline.as_deref(), chromium_alive);
 
     let governor_cfg = if PathBuf::from(CPUFREQ_SERVICE).exists() {
         "performance".to_string()
@@ -541,8 +664,9 @@ pub fn get_control_state() -> ControlState {
     };
     let governor_live = get_live_governor();
 
-    let nice_cfg = get_configured_nice(Path::new(KIOSK_NICE_DROPIN));
-    let (kiosk_pid, nice_live, kiosk_restarts) = get_kiosk_service_info();
+    let nice_cfg = get_configured_nice(&get_user_nice_dropin_path());
+    let nice_live = main_proc.and_then(|(pid, _)| get_proc_nice(pid));
+    let (kiosk_pid, kiosk_restarts) = get_kiosk_service_info();
 
     let (rc_kiosk, _) = run_cmd("systemctl", &["is-active", "--quiet", "tpv-kiosk.service"]);
     let (rc_cups, _) = run_cmd("systemctl", &["is-active", "--quiet", "cups.service"]);
@@ -587,6 +711,16 @@ pub fn get_control_state() -> ControlState {
         None
     };
 
+    let (fw_public, fw_tailscale) = match &cache.fw_zones {
+        Some((p, t)) => (p.clone(), t.clone()),
+        None => (get_fw_zone_summary("public"), get_fw_zone_summary("tpv-tailscale")),
+    };
+
+    let (odoo_https_ok, odoo_https_status) = match &cache.odoo_https {
+        Some((ok, st)) => (*ok, st.clone()),
+        None => check_odoo_https(&kiosk_url),
+    };
+
     let watchdog_active = Path::new("/dev/watchdog0").exists() && Path::new(WATCHDOG_CONF).exists();
 
     ControlState {
@@ -601,6 +735,9 @@ pub fn get_control_state() -> ControlState {
         kiosk_active: rc_kiosk == 0,
         kiosk_restarts,
         kiosk_pid,
+        chromium_alive,
+        odoo_https_ok,
+        odoo_https_status,
         cups_active: rc_cups == 0,
         printer_usb_connected,
         printer_usb_name,
@@ -612,10 +749,14 @@ pub fn get_control_state() -> ControlState {
         ntp_synced,
         tailscale_ip,
         eth_info: get_eth_info(),
-        fw_public: get_fw_zone_summary("public"),
-        fw_tailscale: get_fw_zone_summary("tpv-tailscale"),
+        fw_public,
+        fw_tailscale,
         watchdog_active,
     }
+}
+
+pub fn get_control_state() -> ControlState {
+    get_control_state_with_cached(&CachedExpensive::default())
 }
 
 #[cfg(test)]

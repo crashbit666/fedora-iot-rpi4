@@ -1,8 +1,8 @@
 #!/usr/bin/bash
 set -euo pipefail
 
-# Comprova que CUPS, el servei del quiosc i Chromium arrenquen correctament (màxim 60s de marge)
-for _ in $(seq 1 30); do
+# Comprova que CUPS, el servei del quiosc i Chromium arrenquen correctament (màxim 240s de marge per si no hi ha Internet)
+for _ in $(seq 1 120); do
     if systemctl is-active --quiet cups.service \
         && systemctl is-active --quiet tpv-kiosk.service \
         && pgrep -u tpv -f chromium-browser >/dev/null 2>&1; then
