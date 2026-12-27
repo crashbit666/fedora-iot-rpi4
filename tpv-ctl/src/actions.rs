@@ -1,8 +1,19 @@
 use std::fs;
+use std::io::Write;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
-use crate::state::{CPUFREQ_SERVICE, KIOSK_ENV_PATH, KIOSK_NICE_DROPIN};
+use crate::state::{CPUFREQ_SERVICE, KIOSK_ENV_PATH, KIOSK_NICE_DROPIN, RDP_PASS_FILE};
+
+#[derive(Clone, Copy)]
+pub enum LogFilter {
+    Kiosk,
+    Greenboot,
+    Printer,
+    Errors,
+}
 
 pub fn gpu_flags_for_mode(mode: &str) -> Option<&'static str> {
     match mode {
@@ -140,13 +151,107 @@ pub fn restart_kiosk() -> (bool, String) {
     {
         Ok(res) if res.status.success() => (
             true,
-            "Quiosc reiniciat. Verifica 'En directe' al cap de ~15s (mentre Chromium inicia la GPU).".to_string(),
+            "Quiosc reiniciat. Verifica 'En directe' al cap de ~15s.".to_string(),
         ),
         Ok(res) => {
             let err = String::from_utf8_lossy(&res.stderr).trim().to_string();
             (false, format!("Error reiniciant el quiosc: {err}"))
         }
         Err(e) => (false, format!("Error executant systemctl: {e}")),
+    }
+}
+
+pub fn toggle_kiosk(start: bool) -> (bool, String) {
+    let action = if start { "start" } else { "stop" };
+    match Command::new("systemctl")
+        .args([action, "tpv-kiosk.service"])
+        .output()
+    {
+        Ok(res) if res.status.success() => (
+            true,
+            if start {
+                "Quiosc iniciat correctament.".to_string()
+            } else {
+                "Quiosc aturat.".to_string()
+            },
+        ),
+        Ok(res) => (
+            false,
+            format!("Error: {}", String::from_utf8_lossy(&res.stderr).trim()),
+        ),
+        Err(e) => (false, format!("Error executant systemctl: {e}")),
+    }
+}
+
+pub fn clear_chromium_cache() -> (bool, String) {
+    let base = Path::new("/var/lib/tpv/.config/chromium/Default");
+    let _ = fs::remove_dir_all(base.join("Cache"));
+    let _ = fs::remove_dir_all(base.join("Code Cache"));
+    let _ = fs::remove_dir_all(base.join("GPUCache"));
+    let (ok, msg) = restart_kiosk();
+    if ok {
+        (true, "Memòria cau de Chromium netejada i quiosc reiniciat.".to_string())
+    } else {
+        (false, format!("Cau netejada, però error en reiniciar: {msg}"))
+    }
+}
+
+pub fn print_test_ticket() -> (bool, String) {
+    let Ok(mut child) = Command::new("lp")
+        .args(["-d", "POS-80", "-t", "Prova TPV"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    else {
+        return (false, "No s'ha pogut executar 'lp'.".to_string());
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = writeln!(stdin, "===============================");
+        let _ = writeln!(stdin, "  TPV Ca l'Antonia - Prova");
+        let _ = writeln!(stdin, "  Impressora POS-80 operativa");
+        let _ = writeln!(stdin, "===============================");
+    }
+    match child.wait_with_output() {
+        Ok(res) if res.status.success() => (
+            true,
+            "Tiquet de prova enviat a POS-80 (sense tocar Odoo).".to_string(),
+        ),
+        Ok(res) => (
+            false,
+            format!("Error imprimint: {}", String::from_utf8_lossy(&res.stderr).trim()),
+        ),
+        Err(e) => (false, format!("Error esperant 'lp': {e}")),
+    }
+}
+
+pub fn cancel_print_jobs() -> (bool, String) {
+    match Command::new("cancel").args(["-a", "POS-80"]).output() {
+        Ok(res) if res.status.success() => (true, "Cua de POS-80 buidada.".to_string()),
+        Ok(res) => (
+            false,
+            format!("Error netejant cua: {}", String::from_utf8_lossy(&res.stderr).trim()),
+        ),
+        Err(e) => (false, format!("Error executant cancel: {e}")),
+    }
+}
+
+pub fn toggle_printer_queue(enable: bool) -> (bool, String) {
+    let cmd = if enable { "cupsenable" } else { "cupsdisable" };
+    match Command::new(cmd).arg("POS-80").output() {
+        Ok(res) if res.status.success() => (
+            true,
+            if enable {
+                "Cua POS-80 represa.".to_string()
+            } else {
+                "Cua POS-80 pausada.".to_string()
+            },
+        ),
+        Ok(res) => (
+            false,
+            format!("Error ({cmd}): {}", String::from_utf8_lossy(&res.stderr).trim()),
+        ),
+        Err(e) => (false, format!("Error executant {cmd}: {e}")),
     }
 }
 
@@ -164,6 +269,94 @@ pub fn reconfigure_printer() -> (bool, String) {
             (false, format!("Error reconfigurant impressora: {err}"))
         }
         Err(e) => (false, format!("Error executant systemctl: {e}")),
+    }
+}
+
+pub fn restart_cups() -> (bool, String) {
+    match Command::new("systemctl").args(["restart", "cups.service"]).output() {
+        Ok(res) if res.status.success() => (true, "Servei CUPS reiniciat.".to_string()),
+        Ok(res) => (
+            false,
+            format!("Error reiniciant CUPS: {}", String::from_utf8_lossy(&res.stderr).trim()),
+        ),
+        Err(e) => (false, format!("Error executant systemctl: {e}")),
+    }
+}
+
+fn tcp_probe(host_port: &str) -> String {
+    let start = Instant::now();
+    let Ok(mut addrs) = host_port.to_socket_addrs() else {
+        return "Error DNS".to_string();
+    };
+    let Some(addr) = addrs.next() else {
+        return "Sense IP".to_string();
+    };
+    match TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
+        Ok(_) => format!("OK ({} ms)", start.elapsed().as_millis()),
+        Err(e) => format!("Error ({e})"),
+    }
+}
+
+pub fn test_network_connectivity() -> (bool, String) {
+    let odoo = tcp_probe("erp.calantonia.cat:443");
+    let inv = tcp_probe("inventari.tailecf82c.ts.net:443");
+    let ok = odoo.starts_with("OK");
+    (ok, format!("Odoo: {odoo} | Inventari: {inv}"))
+}
+
+pub fn force_ntp_sync() -> (bool, String) {
+    match Command::new("chronyc").arg("makestep").output() {
+        Ok(res) if res.status.success() => (true, "Hora sincronitzada amb chronyc makestep.".to_string()),
+        Ok(res) => (
+            false,
+            format!("Error chronyc: {}", String::from_utf8_lossy(&res.stderr).trim()),
+        ),
+        Err(e) => (false, format!("No s'ha pogut executar chronyc: {e}")),
+    }
+}
+
+pub fn read_rdp_password() -> Result<String, String> {
+    fs::read_to_string(RDP_PASS_FILE)
+        .map(|s| s.trim().to_string())
+        .map_err(|e| format!("No s'ha pogut llegir {RDP_PASS_FILE}: {e}"))
+}
+
+pub fn regenerate_rdp_password() -> (bool, String) {
+    let out = Command::new("openssl").args(["rand", "-base64", "12"]).output();
+    let Ok(res) = out else {
+        return (false, "No s'ha pogut executar openssl.".to_string());
+    };
+    if !res.status.success() {
+        return (false, "Error generant contrasenya amb openssl.".to_string());
+    }
+    let pass = String::from_utf8_lossy(&res.stdout).trim().to_string();
+    if let Some(parent) = Path::new(RDP_PASS_FILE).parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Err(e) = fs::write(RDP_PASS_FILE, format!("{pass}\n")) {
+        return (false, format!("Error desant contrasenya: {e}"));
+    }
+    (
+        true,
+        format!("Nova contrasenya RDP: {pass} (reinicia el quiosc [R] per aplicar-la)."),
+    )
+}
+
+pub fn fetch_tailscale_status() -> Vec<String> {
+    match Command::new("tailscale").arg("status").output() {
+        Ok(res) => {
+            let mut txt = String::from_utf8_lossy(&res.stdout).into_owned();
+            if !res.stderr.is_empty() {
+                txt.push_str(&String::from_utf8_lossy(&res.stderr));
+            }
+            let lines: Vec<String> = txt.lines().map(|l| l.to_string()).collect();
+            if lines.is_empty() {
+                vec!["(Sense sortida de tailscale status)".to_string()]
+            } else {
+                lines
+            }
+        }
+        Err(e) => vec![format!("Error executant tailscale status: {e}")],
     }
 }
 
@@ -205,27 +398,33 @@ pub fn apply_bootc_upgrade() -> (bool, String) {
     }
 }
 
-pub fn fetch_recent_logs() -> Vec<String> {
-    let out = Command::new("journalctl")
-        .args([
-            "-u",
-            "tpv-kiosk.service",
-            "-u",
-            "greenboot-healthcheck.service",
-            "-u",
-            "tpv-printer-setup.service",
-            "-n",
-            "35",
-            "--no-pager",
-            "--output=short",
-        ])
-        .output();
-    match out {
+pub fn rollback_bootc() -> (bool, String) {
+    match Command::new("bootc").args(["rollback", "--apply"]).output() {
+        Ok(res) if res.status.success() => (
+            true,
+            "Rollback aplicat; la Pi es reiniciarà amb la versió anterior.".to_string(),
+        ),
+        Ok(res) => {
+            let err = String::from_utf8_lossy(&res.stderr).trim().to_string();
+            (false, format!("Error fent rollback: {err}"))
+        }
+        Err(e) => (false, format!("No s'ha pogut executar bootc: {e}")),
+    }
+}
+
+pub fn fetch_logs_by_filter(filter: LogFilter) -> Vec<String> {
+    let args: Vec<&str> = match filter {
+        LogFilter::Kiosk => vec!["-u", "tpv-kiosk.service", "-n", "40", "--no-pager", "--output=short"],
+        LogFilter::Greenboot => vec!["-u", "greenboot-healthcheck.service", "-n", "40", "--no-pager", "--output=short"],
+        LogFilter::Printer => vec!["-u", "cups.service", "-u", "tpv-printer-setup.service", "-n", "40", "--no-pager", "--output=short"],
+        LogFilter::Errors => vec!["-p", "err", "-b", "-n", "40", "--no-pager", "--output=short"],
+    };
+    match Command::new("journalctl").args(&args).output() {
         Ok(res) if res.status.success() => {
             let text = String::from_utf8_lossy(&res.stdout);
             let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
             if lines.is_empty() {
-                vec!["(Cap registre recent trobat)".to_string()]
+                vec!["(Cap registre trobat)".to_string()]
             } else {
                 lines
             }
@@ -235,6 +434,25 @@ pub fn fetch_recent_logs() -> Vec<String> {
             String::from_utf8_lossy(&res.stderr).trim()
         )],
         Err(e) => vec![format!("No s'ha pogut executar journalctl: {e}")],
+    }
+}
+
+pub fn system_power(reboot: bool) -> (bool, String) {
+    let arg = if reboot { "reboot" } else { "poweroff" };
+    match Command::new("systemctl").arg(arg).output() {
+        Ok(res) if res.status.success() => (
+            true,
+            if reboot {
+                "Reiniciant la Raspberry Pi...".to_string()
+            } else {
+                "Apagant la Raspberry Pi...".to_string()
+            },
+        ),
+        Ok(res) => (
+            false,
+            format!("Error ({arg}): {}", String::from_utf8_lossy(&res.stderr).trim()),
+        ),
+        Err(e) => (false, format!("Error executant systemctl: {e}")),
     }
 }
 

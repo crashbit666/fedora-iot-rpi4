@@ -7,6 +7,7 @@ pub const KIOSK_ENV_PATH: &str = "/etc/kiosk.env";
 pub const KIOSK_NICE_DROPIN: &str = "/etc/systemd/system/tpv-kiosk.service.d/nice.conf";
 pub const CPUFREQ_SERVICE: &str = "/etc/systemd/system/tpv-cpufreq.service";
 pub const WATCHDOG_CONF: &str = "/etc/systemd/system.conf.d/10-watchdog.conf";
+pub const RDP_PASS_FILE: &str = "/var/lib/tpv/.local/share/gnome-remote-desktop/rdp-pass.txt";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SystemMetrics {
@@ -15,8 +16,14 @@ pub struct SystemMetrics {
     pub mem_total_mb: u64,
     pub cpu_temp_c: Option<f64>,
     pub cpu_freq_mhz: Option<u64>,
+    pub uptime_str: String,
+    pub load_avg: String,
+    pub disk_root: String,
+    pub disk_boot: String,
     pub bootc_version: String,
+    pub bootc_rollback: String,
     pub ssd_health: String,
+    pub ssd_detail: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -27,17 +34,28 @@ pub struct ControlState {
     pub governor_live: String,
     pub nice_cfg: i32,
     pub nice_live: Option<i32>,
+    pub kiosk_url: String,
+    pub kiosk_extra_urls: String,
     pub kiosk_active: bool,
+    pub kiosk_restarts: String,
+    pub kiosk_pid: Option<u32>,
     pub cups_active: bool,
     pub printer_usb_connected: bool,
+    pub printer_usb_name: String,
     pub printer_status: String,
+    pub printer_enabled: bool,
+    pub printer_jobs: Vec<String>,
     pub rdp_listening: bool,
+    pub ssh_listening: bool,
     pub ntp_synced: bool,
     pub tailscale_ip: Option<String>,
+    pub eth_info: String,
+    pub fw_public: String,
+    pub fw_tailscale: String,
     pub watchdog_active: bool,
 }
 
-fn run_cmd(prog: &str, args: &[&str]) -> (i32, String) {
+pub fn run_cmd(prog: &str, args: &[&str]) -> (i32, String) {
     match Command::new(prog).args(args).output() {
         Ok(out) => {
             let code = out.status.code().unwrap_or(1);
@@ -211,48 +229,52 @@ pub fn get_configured_nice(path: &Path) -> i32 {
     0
 }
 
-pub fn get_live_kiosk_nice() -> Option<i32> {
-    let (rc, out) = run_cmd("systemctl", &["show", "-p", "MainPID", "--value", "tpv-kiosk.service"]);
-    let pid: u32 = out.trim().parse().ok()?;
-    if rc != 0 || pid == 0 {
-        return None;
-    }
-    let (rc2, nice_out) = run_cmd("ps", &["-o", "ni=", "-p", &pid.to_string()]);
-    if rc2 != 0 {
-        return None;
-    }
-    nice_out.trim().parse::<i32>().ok()
+pub fn get_kiosk_service_info() -> (Option<u32>, Option<i32>, String) {
+    let (rc, pid_out) = run_cmd("systemctl", &["show", "-p", "MainPID", "--value", "tpv-kiosk.service"]);
+    let pid = if rc == 0 {
+        pid_out.trim().parse::<u32>().ok().filter(|&p| p > 0)
+    } else {
+        None
+    };
+
+    let nice = pid.and_then(|p| {
+        let (rc2, nice_out) = run_cmd("ps", &["-o", "ni=", "-p", &p.to_string()]);
+        if rc2 == 0 {
+            nice_out.trim().parse::<i32>().ok()
+        } else {
+            None
+        }
+    });
+
+    let (rc_r, res_out) = run_cmd("systemctl", &["show", "-p", "NRestarts", "--value", "tpv-kiosk.service"]);
+    let restarts = if rc_r == 0 && !res_out.is_empty() {
+        res_out.trim().to_string()
+    } else {
+        "0".to_string()
+    };
+
+    (pid, nice, restarts)
 }
 
-pub fn has_usb_printer_device() -> bool {
+pub fn detect_usb_printer() -> (bool, String) {
     let Ok(entries) = fs::read_dir("/sys/bus/usb/devices") else {
-        return false;
+        return (false, "Cap".to_string());
     };
     for entry in entries.flatten() {
-        let class_path = entry.path().join("bInterfaceClass");
-        if let Ok(class) = fs::read_to_string(class_path) {
+        let path = entry.path();
+        let class_path = path.join("bInterfaceClass");
+        if let Ok(class) = fs::read_to_string(&class_path) {
             if class.trim() == "07" {
-                return true;
+                let prod = path
+                    .parent()
+                    .and_then(|p| fs::read_to_string(p.join("product")).ok())
+                    .or_else(|| fs::read_to_string(path.join("product")).ok())
+                    .unwrap_or_else(|| "Impressora USB".to_string());
+                return (true, prod.trim().to_string());
             }
         }
     }
-    false
-}
-
-pub fn get_bootc_version() -> String {
-    let (rc, out) = run_cmd("bootc", &["status", "--format=humanreadable"]);
-    if rc == 0 {
-        for line in out.lines() {
-            let trimmed = line.trim();
-            if let Some(rest) = trimmed.strip_prefix("Version:") {
-                let ver = rest.trim();
-                if !ver.is_empty() {
-                    return ver.to_string();
-                }
-            }
-        }
-    }
-    "N/A".to_string()
+    (false, "No detectada".to_string())
 }
 
 fn find_primary_block_device() -> Option<String> {
@@ -287,39 +309,153 @@ fn query_smart_json(dev: &str, device_type: Option<&str>) -> Option<serde_json::
         .map(|_| val)
 }
 
-pub fn get_ssd_health() -> String {
+pub fn get_ssd_health() -> (String, String) {
     let Some(dev) = find_primary_block_device() else {
-        return "N/A".to_string();
+        return ("N/A".to_string(), "Cap disc detectat".to_string());
     };
     let val = query_smart_json(&dev, None)
         .or_else(|| query_smart_json(&dev, Some("sntjmicron")))
         .or_else(|| query_smart_json(&dev, Some("sat")));
     let Some(val) = val else {
-        return "Sense SMART (USB)".to_string();
+        return (
+            "Sense SMART (USB)".to_string(),
+            format!("{dev}: cal root o pont sense pas SMART"),
+        );
     };
     let ok = val["smart_status"]["passed"].as_bool().unwrap_or(false);
 
-    let mut parts = vec![if ok { "SA".to_string() } else { "ERROR!".to_string() }];
-    if let Some(wear) = val
-        .get("nvme_smart_health_information_log")
-        .and_then(|n| n.get("percentage_used"))
-        .and_then(|w| w.as_u64())
-    {
-        parts.push(format!("desgast {wear}%"));
+    let mut summary_parts = vec![if ok { "SA".to_string() } else { "ERROR!".to_string() }];
+    let mut detail_parts = vec![format!("{dev}")];
+
+    if let Some(nvme) = val.get("nvme_smart_health_information_log") {
+        if let Some(wear) = nvme.get("percentage_used").and_then(|w| w.as_u64()) {
+            summary_parts.push(format!("desgast {wear}%"));
+            detail_parts.push(format!("Desgast: {wear}%"));
+        }
+        if let Some(poh) = nvme.get("power_on_hours").and_then(|h| h.as_u64()) {
+            detail_parts.push(format!("Hores: {poh}h"));
+        }
+        if let Some(uns) = nvme.get("unsafe_shutdowns").and_then(|u| u.as_u64()) {
+            detail_parts.push(format!("Apagades brusques: {uns}"));
+        }
     }
+
     if let Some(temp) = val
         .get("temperature")
         .and_then(|t| t.get("current"))
         .and_then(|c| c.as_i64())
     {
-        parts.push(format!("{temp}°C"));
+        summary_parts.push(format!("{temp}°C"));
+        detail_parts.push(format!("Temp: {temp}°C"));
     }
-    parts.join(" · ")
+
+    (summary_parts.join(" · "), detail_parts.join(" | "))
+}
+
+pub fn get_bootc_info() -> (String, String) {
+    let (rc, out) = run_cmd("bootc", &["status", "--format=humanreadable"]);
+    if rc != 0 {
+        return ("N/A".to_string(), "Cal root per bootc status".to_string());
+    }
+    let mut version = "N/A".to_string();
+    let mut has_rollback = false;
+    let mut in_rollback = false;
+    for line in out.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Rollback image:") {
+            in_rollback = true;
+            has_rollback = true;
+            continue;
+        }
+        if trimmed.starts_with("Booted image:") || trimmed.starts_with("Staged image:") {
+            in_rollback = false;
+        }
+        if !in_rollback && version == "N/A" {
+            if let Some(rest) = trimmed.strip_prefix("Version:") {
+                let ver = rest.trim();
+                if !ver.is_empty() {
+                    version = ver.to_string();
+                }
+            }
+        }
+    }
+    let rollback_str = if has_rollback {
+        "Disponible".to_string()
+    } else {
+        "Cap".to_string()
+    };
+    (version, rollback_str)
+}
+
+fn get_df_summary(mount: &str) -> String {
+    let (rc, out) = run_cmd("df", &["-h", "--output=used,size,pcent", mount]);
+    if rc == 0 {
+        if let Some(line) = out.lines().nth(1) {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() == 3 {
+                return format!("{}/{} ({})", parts[0], parts[1], parts[2]);
+            }
+        }
+    }
+    "N/A".to_string()
+}
+
+fn get_uptime_str() -> String {
+    let Ok(raw) = fs::read_to_string("/proc/uptime") else {
+        return "N/A".to_string();
+    };
+    let secs = raw
+        .split_whitespace()
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0) as u64;
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    if h > 0 {
+        format!("{h}h {m:02}m")
+    } else {
+        format!("{m}m")
+    }
+}
+
+fn get_eth_info() -> String {
+    let oper = fs::read_to_string("/sys/class/net/end0/operstate")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "desconegut".to_string());
+    let speed = fs::read_to_string("/sys/class/net/end0/speed")
+        .ok()
+        .and_then(|s| s.trim().parse::<i32>().ok())
+        .filter(|&s| s > 0)
+        .map(|s| format!("{s} Mb/s"))
+        .unwrap_or_else(|| "-".to_string());
+    let (rc, ip_out) = run_cmd("ip", &["-4", "-o", "addr", "show", "dev", "end0"]);
+    let ip = if rc == 0 {
+        ip_out
+            .split_whitespace()
+            .nth(3)
+            .unwrap_or("sense IP")
+            .to_string()
+    } else {
+        "sense IP".to_string()
+    };
+    format!("{oper} ({speed}) · {ip}")
+}
+
+fn get_fw_zone_summary(zone: &str) -> String {
+    let (rc_s, svcs) = run_cmd("firewall-cmd", &[&format!("--zone={zone}"), "--list-services"]);
+    let (rc_p, ports) = run_cmd("firewall-cmd", &[&format!("--zone={zone}"), "--list-ports"]);
+    if rc_s != 0 && rc_p != 0 {
+        return "Cal root / firewalld inactiu".to_string();
+    }
+    let s = if svcs.trim().is_empty() { "cap servei" } else { svcs.trim() };
+    let p = if ports.trim().is_empty() { "cap port" } else { ports.trim() };
+    format!("serveis: [{s}] · ports: [{p}]")
 }
 
 pub fn get_metrics_with_cached(
     cached_bootc_version: Option<&str>,
-    cached_ssd_health: Option<&str>,
+    cached_bootc_rollback: Option<&str>,
+    cached_ssd_health: Option<(&str, &str)>,
 ) -> SystemMetrics {
     let hostname = fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
@@ -351,12 +487,18 @@ pub fn get_metrics_with_cached(
         .and_then(|s| s.trim().parse::<u64>().ok())
         .map(|v| v / 1000);
 
-    let bootc_version = match cached_bootc_version {
-        Some(v) => v.to_string(),
-        None => get_bootc_version(),
+    let load_avg = fs::read_to_string("/proc/loadavg")
+        .ok()
+        .map(|s| s.split_whitespace().take(3).collect::<Vec<_>>().join(" "))
+        .unwrap_or_else(|| "N/A".to_string());
+
+    let (bootc_version, bootc_rollback) = match (cached_bootc_version, cached_bootc_rollback) {
+        (Some(v), Some(r)) => (v.to_string(), r.to_string()),
+        _ => get_bootc_info(),
     };
-    let ssd_health = match cached_ssd_health {
-        Some(s) => s.to_string(),
+
+    let (ssd_health, ssd_detail) = match cached_ssd_health {
+        Some((h, d)) => (h.to_string(), d.to_string()),
         None => get_ssd_health(),
     };
 
@@ -366,18 +508,26 @@ pub fn get_metrics_with_cached(
         mem_total_mb: mem_total,
         cpu_temp_c,
         cpu_freq_mhz,
+        uptime_str: get_uptime_str(),
+        load_avg,
+        disk_root: get_df_summary("/"),
+        disk_boot: get_df_summary("/boot"),
         bootc_version,
+        bootc_rollback,
         ssd_health,
+        ssd_detail,
     }
 }
 
 pub fn get_metrics() -> SystemMetrics {
-    get_metrics_with_cached(None, None)
+    get_metrics_with_cached(None, None, None)
 }
 
 pub fn get_control_state() -> ControlState {
     let env = read_kiosk_env(Path::new(KIOSK_ENV_PATH));
     let flags = get_env_value(&env, "KIOSK_CHROMIUM_FLAGS").unwrap_or_else(|| "--disable-gpu".to_string());
+    let kiosk_url = get_env_value(&env, "KIOSK_URL").unwrap_or_else(|| "N/A".to_string());
+    let kiosk_extra_urls = get_env_value(&env, "KIOSK_EXTRA_URLS").unwrap_or_else(|| "-".to_string());
     let gpu_mode_cfg = classify_chromium_flags(&flags);
 
     let main_running = get_live_chromium_cmdline().is_some();
@@ -392,16 +542,19 @@ pub fn get_control_state() -> ControlState {
     let governor_live = get_live_governor();
 
     let nice_cfg = get_configured_nice(Path::new(KIOSK_NICE_DROPIN));
-    let nice_live = get_live_kiosk_nice();
+    let (kiosk_pid, nice_live, kiosk_restarts) = get_kiosk_service_info();
 
     let (rc_kiosk, _) = run_cmd("systemctl", &["is-active", "--quiet", "tpv-kiosk.service"]);
     let (rc_cups, _) = run_cmd("systemctl", &["is-active", "--quiet", "cups.service"]);
 
-    let printer_usb_connected = has_usb_printer_device();
-    let (rc_p, out_p) = run_cmd("lpstat", &["-d", "-p", "POS-80"]);
+    let (printer_usb_connected, printer_usb_name) = detect_usb_printer();
+    let (rc_p, out_p) = run_cmd("lpstat", &["-p", "POS-80"]);
+    let printer_enabled = rc_p == 0 && !out_p.contains("disabled") && !out_p.contains("inhabilitada");
     let printer_status = if rc_p == 0 && !out_p.is_empty() {
         if !printer_usb_connected {
             "Cua OK, USB apagada/desconnectada".to_string()
+        } else if !printer_enabled {
+            "Cua PAUSADA (POS-80)".to_string()
         } else if out_p.contains("idle") || out_p.contains("repòs") || out_p.contains("enabled") {
             "Connectada (POS-80)".to_string()
         } else {
@@ -413,8 +566,16 @@ pub fn get_control_state() -> ControlState {
         "Sense cua POS-80".to_string()
     };
 
+    let (rc_jobs, out_jobs) = run_cmd("lpstat", &["-o", "POS-80"]);
+    let printer_jobs = if rc_jobs == 0 && !out_jobs.trim().is_empty() {
+        out_jobs.lines().map(|l| l.to_string()).collect()
+    } else {
+        Vec::new()
+    };
+
     let (rc_ss, out_ss) = run_cmd("ss", &["-tln"]);
     let rdp_listening = rc_ss == 0 && out_ss.contains(":3389 ");
+    let ssh_listening = rc_ss == 0 && out_ss.contains(":662 ");
 
     let (rc_ntp, out_ntp) = run_cmd("timedatectl", &["show", "-p", "NTPSynchronized", "--value"]);
     let ntp_synced = rc_ntp == 0 && out_ntp.trim() == "yes";
@@ -435,13 +596,24 @@ pub fn get_control_state() -> ControlState {
         governor_live,
         nice_cfg,
         nice_live,
+        kiosk_url,
+        kiosk_extra_urls,
         kiosk_active: rc_kiosk == 0,
+        kiosk_restarts,
+        kiosk_pid,
         cups_active: rc_cups == 0,
         printer_usb_connected,
+        printer_usb_name,
         printer_status,
+        printer_enabled,
+        printer_jobs,
         rdp_listening,
+        ssh_listening,
         ntp_synced,
         tailscale_ip,
+        eth_info: get_eth_info(),
+        fw_public: get_fw_zone_summary("public"),
+        fw_tailscale: get_fw_zone_summary("tpv-tailscale"),
         watchdog_active,
     }
 }
