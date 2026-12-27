@@ -147,14 +147,14 @@ pub fn set_kiosk_nice(high_priority: bool, dropin: &Path) -> (bool, String) {
         if let Err(e) = fs::write(dropin, "[Service]\nNice=-5\n") {
             return (false, format!("Error escrivint nice.conf: {e}"));
         }
-        "Prioritat alta (Nice=-5) configurada per a user@tpv. Prem [R] per reiniciar."
+        "Prioritat alta (Nice=-5) configurada per a user@tpv. S'aplicarà en reiniciar la Pi."
     } else {
         if dropin.exists() {
             if let Err(e) = fs::remove_file(dropin) {
                 return (false, format!("Error eliminant nice.conf: {e}"));
             }
         }
-        "Prioritat normal (Nice=0) configurada per a user@tpv. Prem [R] per reiniciar."
+        "Prioritat normal (Nice=0) configurada per a user@tpv. S'aplicarà en reiniciar la Pi."
     };
 
     let _ = Command::new("systemctl").arg("daemon-reload").output();
@@ -386,7 +386,7 @@ pub fn restart_cups() -> (bool, String) {
 }
 
 pub fn test_network_connectivity() -> (bool, String) {
-    let (ok_odoo, st_odoo) = check_odoo_https("https://erp.calantonia.cat/pos/ui/1");
+    let (ok_odoo, st_odoo) = check_odoo_https("https://erp.calantonia.cat/web/health");
     let (ok_inv, st_inv) = check_odoo_https("https://inventari.tailecf82c.ts.net");
     let msg = format!("Odoo: {st_odoo} | Inventari: {st_inv} (ok={ok_inv})");
     audit_log(&format!("Prova xarxa HTTPS: {msg}"));
@@ -532,7 +532,8 @@ pub fn generate_support_report() -> (bool, String) {
          Disc /var: {} | /boot: {}\n\
          Imatge: {} (edat dies: {:?}, rollback: {})\n\
          SSD SMART: {} ({})\n\
-         Comptadors nucli: I/O={}, undervolt={}, v3d_reset={}, OOM={}, unclean={}\n\
+         Comptadors nucli (aquesta arrencada): I/O={}, undervolt={}, v3d_reset={}, OOM={}\n\
+         Comptadors nucli (7 dies): I/O={}, undervolt={}, v3d_reset={}, OOM={}, arrencades no netes={}\n\
          GPU cfg={} | live={} | Nice cfg={} | live={:?} | Gov cfg={} | live={}\n\
          Odoo HTTPS: {} | NTP: {} | Tailscale: {:?} | Ethernet: {}\n\n\
          --- bootc status ---\n{bootc_st}\n\n\
@@ -554,10 +555,14 @@ pub fn generate_support_report() -> (bool, String) {
         m.bootc_rollback,
         m.ssd_health,
         m.ssd_detail,
-        m.kernel_counters.io_errors,
-        m.kernel_counters.under_voltage,
-        m.kernel_counters.v3d_resets,
-        m.kernel_counters.oom_kills,
+        m.kernel_counters.boot.io_errors,
+        m.kernel_counters.boot.under_voltage,
+        m.kernel_counters.boot.v3d_resets,
+        m.kernel_counters.boot.oom_kills,
+        m.kernel_counters.week.io_errors,
+        m.kernel_counters.week.under_voltage,
+        m.kernel_counters.week.v3d_resets,
+        m.kernel_counters.week.oom_kills,
         m.kernel_counters.unclean_boots,
         s.gpu_mode_cfg,
         s.gpu_mode_live,

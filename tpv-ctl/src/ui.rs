@@ -165,9 +165,10 @@ struct App {
     status_ok: bool,
     modal: Option<Modal>,
     running_task: Option<RunningTask>,
-    bg_refresh_rx: Option<Receiver<(SystemMetrics, ControlState, bool)>>,
+    bg_refresh_rx: Option<Receiver<(SystemMetrics, ControlState, bool, bool)>>,
     last_refresh: Instant,
     last_fw_refresh: Instant,
+    last_odoo_refresh: Instant,
     spinner_idx: usize,
 }
 
@@ -186,11 +187,12 @@ impl App {
             bg_refresh_rx: None,
             last_refresh: now,
             last_fw_refresh: now,
+            last_odoo_refresh: now,
             spinner_idx: 0,
         }
     }
 
-    fn start_bg_refresh(&mut self, full: bool, refresh_fw: bool) {
+    fn start_bg_refresh(&mut self, full: bool, refresh_fw: bool, refresh_odoo: bool) {
         if self.bg_refresh_rx.is_some() {
             return;
         }
@@ -208,14 +210,18 @@ impl App {
                     Some((self.state.fw_public.clone(), self.state.fw_tailscale.clone()))
                 },
                 kernel_counters: Some(self.metrics.kernel_counters.clone()),
-                odoo_https: None,
+                odoo_https: if refresh_odoo {
+                    None
+                } else {
+                    Some((self.state.odoo_https_ok, self.state.odoo_https_status.clone()))
+                },
             }
         };
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let m = get_metrics_with_cached(&cache);
             let s = get_control_state_with_cached(&cache);
-            let _ = tx.send((m, s, refresh_fw || full));
+            let _ = tx.send((m, s, refresh_fw || full, refresh_odoo || full));
         });
         self.bg_refresh_rx = Some(rx);
     }
@@ -224,12 +230,15 @@ impl App {
         let Some(rx) = &self.bg_refresh_rx else {
             return;
         };
-        if let Ok((m, s, updated_fw)) = rx.try_recv() {
+        if let Ok((m, s, updated_fw, updated_odoo)) = rx.try_recv() {
             self.metrics = m;
             self.state = s;
             self.last_refresh = Instant::now();
             if updated_fw {
                 self.last_fw_refresh = Instant::now();
+            }
+            if updated_odoo {
+                self.last_odoo_refresh = Instant::now();
             }
             self.bg_refresh_rx = None;
         }
@@ -405,7 +414,7 @@ impl App {
                     }
                 }
             }
-            self.start_bg_refresh(false, false);
+            self.start_bg_refresh(false, false, false);
         }
     }
 
@@ -447,7 +456,7 @@ impl App {
                     let (ok, msg) = set_gpu_mode_default(next);
                     self.status_ok = ok;
                     self.status_msg = msg;
-                    self.start_bg_refresh(false, false);
+                    self.start_bg_refresh(false, false, false);
                     if ok {
                         self.ask_confirm(
                             " Reiniciar quiosc? ",
@@ -462,14 +471,14 @@ impl App {
                     let (ok, msg) = set_cpu_governor(next);
                     self.status_ok = ok;
                     self.status_msg = msg;
-                    self.start_bg_refresh(false, false);
+                    self.start_bg_refresh(false, false, false);
                 }
                 2 => {
                     let next = self.state.nice_cfg == 0;
                     let (ok, msg) = set_kiosk_nice_default(next);
                     self.status_ok = ok;
                     self.status_msg = msg;
-                    self.start_bg_refresh(false, false);
+                    self.start_bg_refresh(false, false, false);
                 }
                 3 => self.ask_confirm(
                     " Aplicar valors recomanats? ",
@@ -689,7 +698,8 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
         {
             let need_fw = app.current_tab() == TabKind::Network
                 && app.last_fw_refresh.elapsed() >= Duration::from_secs(300);
-            app.start_bg_refresh(false, need_fw);
+            let need_odoo = app.last_odoo_refresh.elapsed() >= Duration::from_secs(60);
+            app.start_bg_refresh(false, need_fw, need_odoo);
         }
         app.spinner_idx = (app.spinner_idx + 1) % SPINNER_FRAMES.len();
 
@@ -776,7 +786,7 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
                         true,
                     ),
                     KeyCode::F(5) => {
-                        app.start_bg_refresh(true, true);
+                        app.start_bg_refresh(true, true, true);
                         app.status_ok = true;
                         app.status_msg = "Refrescant tot en segon pla...".to_string();
                     }
@@ -787,7 +797,7 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
                     if app.last_fw_refresh.elapsed() >= Duration::from_secs(300)
                         || app.state.fw_public.starts_with("Prem")
                     {
-                        app.start_bg_refresh(false, true);
+                        app.start_bg_refresh(false, true, false);
                     }
                 }
             }
@@ -1252,12 +1262,24 @@ fn draw_live_panel(f: &mut ratatui::Frame, area: Rect, app: &App) {
             kv_line("SSD SMART:", app.metrics.ssd_health.clone(), if app.metrics.ssd_health.starts_with("SA") { Color::Green } else { Color::Gray }),
             kv_line("Detall SSD:", app.metrics.ssd_detail.clone(), Color::DarkGray),
             kv_line(
-                "Incidències nucli:",
+                "Nucli (arrencada):",
+                format!(
+                    "I/O:{} UV:{} V3D:{} OOM:{}",
+                    kc.boot.io_errors, kc.boot.under_voltage, kc.boot.v3d_resets, kc.boot.oom_kills
+                ),
+                if kc.boot.io_errors + kc.boot.under_voltage + kc.boot.v3d_resets + kc.boot.oom_kills > 0 {
+                    Color::Yellow
+                } else {
+                    Color::Green
+                },
+            ),
+            kv_line(
+                "Nucli (7 dies):",
                 format!(
                     "I/O:{} UV:{} V3D:{} OOM:{} Brutes:{}",
-                    kc.io_errors, kc.under_voltage, kc.v3d_resets, kc.oom_kills, kc.unclean_boots
+                    kc.week.io_errors, kc.week.under_voltage, kc.week.v3d_resets, kc.week.oom_kills, kc.unclean_boots
                 ),
-                if kc.io_errors + kc.under_voltage + kc.v3d_resets + kc.oom_kills > 0 {
+                if kc.week.io_errors + kc.week.under_voltage + kc.week.v3d_resets + kc.week.oom_kills + kc.unclean_boots > 0 {
                     Color::Yellow
                 } else {
                     Color::Green

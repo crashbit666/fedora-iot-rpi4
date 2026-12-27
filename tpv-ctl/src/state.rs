@@ -10,12 +10,18 @@ pub const WATCHDOG_CONF: &str = "/etc/systemd/system.conf.d/10-watchdog.conf";
 pub const RDP_PASS_FILE: &str = "/var/lib/tpv/.local/share/gnome-remote-desktop/rdp-pass.txt";
 pub const CHROMIUM_PROFILE_DEFAULT: &str = "/var/lib/tpv/chromium-profile/Default";
 
-#[derive(Debug, Clone, Serialize)]
-pub struct KernelCounters {
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SingleCounters {
     pub io_errors: u32,
     pub under_voltage: u32,
     pub v3d_resets: u32,
     pub oom_kills: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct KernelCounters {
+    pub boot: SingleCounters,
+    pub week: SingleCounters,
     pub unclean_boots: u32,
 }
 
@@ -504,10 +510,10 @@ pub fn get_fw_zone_summary(zone: &str) -> String {
 }
 
 pub fn check_odoo_https(url: &str) -> (bool, String) {
-    let target = if url.starts_with("http") {
-        url
+    let target = if url.contains("inventari") {
+        "https://inventari.tailecf82c.ts.net"
     } else {
-        "https://erp.calantonia.cat/pos/ui/1"
+        "https://erp.calantonia.cat/web/health"
     };
     let (rc, code) = run_cmd("curl", &["-fsS", "-m", "4", "-o", "/dev/null", "-w", "%{http_code}", target]);
     if rc == 0 && (code.starts_with('2') || code.starts_with('3')) {
@@ -519,15 +525,9 @@ pub fn check_odoo_https(url: &str) -> (bool, String) {
     }
 }
 
-pub fn get_kernel_counters() -> KernelCounters {
-    let (rc, out) = run_cmd("journalctl", &["_TRANSPORT=kernel", "-n", "4000", "--no-pager", "--output=short"]);
-    let mut c = KernelCounters {
-        io_errors: 0,
-        under_voltage: 0,
-        v3d_resets: 0,
-        oom_kills: 0,
-        unclean_boots: 0,
-    };
+fn scan_kernel_log(args: &[&str]) -> SingleCounters {
+    let (rc, out) = run_cmd("journalctl", args);
+    let mut c = SingleCounters::default();
     if rc != 0 {
         return c;
     }
@@ -545,11 +545,41 @@ pub fn get_kernel_counters() -> KernelCounters {
         if low.contains("out of memory") || low.contains("oom-killer") {
             c.oom_kills += 1;
         }
-        if (low.contains("ext4-fs") && low.contains("recovery")) || low.contains("dirty bit") {
-            c.unclean_boots += 1;
-        }
     }
     c
+}
+
+fn count_unclean_boots() -> u32 {
+    let (rc, out) = run_cmd("journalctl", &["--list-boots", "--no-pager"]);
+    if rc != 0 {
+        return 0;
+    }
+    let mut unclean = 0u32;
+    for line in out.lines().rev().take(20) {
+        let mut parts = line.split_whitespace();
+        let Some(idx_str) = parts.next() else {
+            continue;
+        };
+        if idx_str == "0" {
+            continue; // Exclou l'arrencada actual
+        }
+        let Some(boot_id) = parts.next() else {
+            continue;
+        };
+        let (rc_b, tail) = run_cmd("journalctl", &["-b", boot_id, "-n", "25", "--no-pager"]);
+        if rc_b == 0 && !tail.contains("Journal stopped") {
+            unclean += 1;
+        }
+    }
+    unclean
+}
+
+pub fn get_kernel_counters() -> KernelCounters {
+    KernelCounters {
+        boot: scan_kernel_log(&["_TRANSPORT=kernel", "-b", "--no-pager", "--output=short"]),
+        week: scan_kernel_log(&["_TRANSPORT=kernel", "--since", "7 days ago", "--no-pager", "--output=short"]),
+        unclean_boots: count_unclean_boots(),
+    }
 }
 
 #[derive(Default)]
