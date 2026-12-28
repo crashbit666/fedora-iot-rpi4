@@ -61,8 +61,7 @@ Un cop reiniciada, la Pi ja té **la nostra imatge del TPV** (amb el tallafoc ta
 - [ ] `cat /sys/module/usb_storage/parameters/quirks` → ha de contenir `152d:0583:u`
 
 **A la pantalla del TPV (amb la Marta):**
-- [ ] S'obre **Odoo 20** en català a pantalla completa (`Ctrl+1`).
-- [ ] `Ctrl+2` obre Inventari (`inventari.tailecf82c.ts.net`) i `Ctrl+3` obre Google.
+- [ ] S'obre **Odoo 20** en català a pantalla completa (una sola pestanya).
 - [ ] Obrir sessió a Odoo 20 (Caixa 1).
 - [ ] Escanejar un producte i esborrar-lo **sense cobrar**.
 - [ ] **Reimprimir** un tiquet existent: surt **1 sola còpia**, sense diàleg d'impressió, amb QR VeriFactu llegible, tall de paper i obertura del calaix.

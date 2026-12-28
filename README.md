@@ -61,14 +61,13 @@ El `Containerfile` verifica automàticament les sumes SHA-256:
 
 ## 4. Configuració editable sense refer la imatge
 
-- **URL d'Odoo, web d'inventari, idioma i teclat:** `/etc/kiosk.env`
+- **URL d'Odoo, idioma i teclat:** `/etc/kiosk.env`
   ```ini
   KIOSK_URL=https://erp.calantonia.cat/pos/ui/1
-  KIOSK_EXTRA_URLS=https://inventari.tailecf82c.ts.net https://www.google.com
+  KIOSK_EXTRA_URLS=""
   KIOSK_LANG=ca
   XKB_DEFAULT_LAYOUT=es
   ```
-  Per defecte s'obre **Odoo TPV** en primer pla (`Ctrl+1`); prem **`Ctrl+2`** per anar a l'Inventari, **`Ctrl+3`** per a Google (o `Ctrl+Tab`), i **`Ctrl+1`** per tornar a Odoo TPV.
   Després de modificar `/etc/kiosk.env`: `sudo systemctl restart tpv-kiosk.service`
 
 - **Tauler TUI interactiu (proves de Vulkan / CPU / Nice / estat real):**
