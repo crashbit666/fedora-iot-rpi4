@@ -480,11 +480,11 @@ pub fn check_bootc_updates() -> (bool, bool, String) {
 }
 
 pub fn apply_bootc_upgrade() -> (bool, String) {
-    audit_log("Executant bootc upgrade --apply");
-    match Command::new("bootc").args(["upgrade", "--apply"]).output() {
+    audit_log("Executant bootc upgrade (sense --apply)");
+    match Command::new("bootc").arg("upgrade").output() {
         Ok(res) if res.status.success() => (
             true,
-            "Actualització aplicada; la Pi es reiniciarà tot seguit.".to_string(),
+            "Actualització preparada! Cal reiniciar (o apagar i engegar) la Pi manualment per aplicar-la.".to_string(),
         ),
         Ok(res) => (
             false,

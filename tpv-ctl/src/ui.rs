@@ -97,7 +97,7 @@ impl TaskKind {
             Self::TestingNetwork => "Provant Odoo i Inventari per HTTPS...",
             Self::SyncingNtp => "Sincronitzant rellotge amb chronyc...",
             Self::CheckingUpdates => "Comprovant actualitzacions a ghcr.io...",
-            Self::ApplyingUpgrade => "Aplicant actualització bootc (reiniciarà en acabar)...",
+            Self::ApplyingUpgrade => "Descarregant i preparant actualització bootc (sense reiniciar)...",
             Self::RollingBack => "Aplicant rollback bootc (reiniciarà en acabar)...",
             Self::GeneratingReport => "Generant informe de suport (0600)...",
             Self::Rebooting => "Reiniciant la Raspberry Pi...",
@@ -406,9 +406,9 @@ impl App {
                         self.modal = Some(Modal::Confirm {
                             title: " Actualització disponible ".to_string(),
                             body: format!(
-                                "Nova imatge detectada ({summary}).\n{SALE_WARNING}\nActualitzar i reiniciar ara?"
+                                "Nova imatge detectada ({summary}).\n{SALE_WARNING}\nDescarregar-la i preparar-la ara? (Caldrà reiniciar la Pi a mà després)."
                             ),
-                            yes_label: "[S] Actualitza i reinicia".to_string(),
+                            yes_label: "[S] Prepara actualització".to_string(),
                             action: ConfirmAction::ApplyUpgrade,
                         });
                     }
@@ -565,9 +565,9 @@ impl App {
             TabKind::System => match idx {
                 0 => self.start_task(TaskKind::CheckingUpdates),
                 1 => self.ask_confirm(
-                    " Aplicar actualització bootc? ",
-                    &format!("Descarregarà l'última imatge i reiniciarà la Pi automàticament.\n{SALE_WARNING}"),
-                    "[S] Actualitza i reinicia",
+                    " Preparar actualització bootc? ",
+                    &format!("Descarregarà i prepararà la nova imatge (NO reiniciarà sola; caldrà reiniciar a mà).\n{SALE_WARNING}"),
+                    "[S] Prepara actualització",
                     ConfirmAction::ApplyUpgrade,
                 ),
                 2 => self.ask_confirm(
@@ -1155,11 +1155,11 @@ fn draw_menu(f: &mut ratatui::Frame, area: Rect, app: &App) {
                 None,
             ),
             row_item(
-                "Aplicar actualització bootc",
+                "Preparar actualització bootc",
                 if active_task == Some(TaskKind::ApplyingUpgrade) {
-                    Span::styled(format!("[ {spin} ACTUALITZANT ]"), Style::default().fg(Color::Yellow))
+                    Span::styled(format!("[ {spin} PREPARANT ]"), Style::default().fg(Color::Yellow))
                 } else {
-                    Span::styled("[ UPGRADE --APPLY ]", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))
+                    Span::styled("[ BOOTC UPGRADE ]", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))
                 },
                 None,
             ),
@@ -1322,7 +1322,7 @@ fn draw_detail(f: &mut ratatui::Frame, area: Rect, app: &App) {
         (TabKind::Network, _) => "Mostra la llista de nodes i l'estat complet de Tailscale (tailscale status).",
 
         (TabKind::System, 0) => "Consulta ghcr.io/crashbit666/fedora-iot-rpi4 per saber si hi ha una imatge nova (no modifica el sistema).",
-        (TabKind::System, 1) => "Executa bootc upgrade --apply: descarrega la nova imatge i reinicia la Pi automàticament.",
+        (TabKind::System, 1) => "Executa bootc upgrade (sense --apply): prepara la nova imatge i avisa que cal reiniciar a mà.",
         (TabKind::System, 2) => "Executa bootc rollback --apply per tornar a la versió anterior del sistema.",
         (TabKind::System, 3) => "Exporta un informe complet a /var/tmp/tpv-suport-*.txt (0600), sense contrasenyes ni /etc/kiosk.env cru.",
         (TabKind::System, 4..=8) => "Obre el visor de registres recents (journalctl) o l'auditoria d'accions de tpv-ctl.",
